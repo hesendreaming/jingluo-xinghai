@@ -10,8 +10,8 @@
   html,body{width:100%;height:100%;overflow:hidden;background:#04101f}
   body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
   .stage{position:fixed;inset:0;overflow:hidden;background:#04101f}
-  video.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .55s ease,filter .55s ease,transform .55s ease;transform:scale(1.015);filter:blur(6px) brightness(1.06);will-change:opacity,filter,transform;pointer-events:none}
-  video.layer.on{opacity:1;transform:scale(1);filter:blur(0) brightness(1)}
+  video.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .45s ease,transform .45s ease;transform:scale(1.012);will-change:opacity,transform;pointer-events:none}
+  video.layer.on{opacity:1;transform:scale(1)}
   #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
   #cornerBar{position:fixed;z-index:5;display:flex;gap:8px;top:max(14px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));opacity:.55;transition:opacity 1.2s}
   #cornerBar.faded{opacity:.14}
@@ -32,7 +32,8 @@
 </head>
 <body>
 <div class="stage" id="stage">
-  <video class="layer on" id="vIdle" src="assets/video/whale_idle_loop_web.mp4" muted loop playsinline preload="auto"></video>
+  <video class="layer on" id="vIdle" src="assets/video/whale_idle_loop_web.mp4" muted playsinline preload="auto"></video>
+  <video class="layer" id="vIdleB" src="assets/video/whale_idle_loop_web.mp4" muted playsinline preload="auto"></video>
   <video class="layer act" data-clip="blink" src="assets/video/whale_blink_web.mp4" muted playsinline preload="auto"></video>
   <video class="layer act" data-clip="spout" src="assets/video/whale_spout_web.mp4" muted playsinline preload="auto"></video>
   <video class="layer act" data-clip="dive" src="assets/video/whale_dive_web.mp4" muted playsinline preload="auto"></video>
@@ -90,8 +91,25 @@ function playClip(name,done){
      speed idle up slightly so the wait stays short and feels like anticipation */
   pendingClip=name; pendingDone=done;
   var dur=vIdle.duration||10, remain=dur-vIdle.currentTime;
-  if(remain>2.2) vIdle.playbackRate=1.7;
   return true;
+}
+
+/* double-buffered idle loop: start the twin 0.45s before the end and crossfade,
+   so the loop restart never seeks on the visible element */
+var vIdleB=document.getElementById('vIdleB'), idleEls=[vIdle,vIdleB], idleIdx=0, idleSwapping=false;
+function idleTick(){
+  var cur=idleEls[idleIdx], nxt=idleEls[1-idleIdx];
+  if(!cur.duration||idleSwapping) return;
+  if(cur.duration-cur.currentTime<=0.45){
+    idleSwapping=true;
+    try{ nxt.currentTime=0; }catch(e){}
+    var p=nxt.play(); if(p&&p.catch) p.catch(function(){});
+    nxt.classList.add('on');
+    setTimeout(function(){
+      cur.classList.remove('on'); cur.pause();
+      idleIdx=1-idleIdx; vIdle=idleEls[idleIdx]; idleSwapping=false;
+    },460);
+  }
 }
 function checkPending(){
   if(!pendingClip) return;
@@ -99,14 +117,13 @@ function checkPending(){
   if(remain<=0.32||vIdle.currentTime<0.25){
     var name=pendingClip,done=pendingDone;
     pendingClip=null;pendingDone=null;
-    vIdle.playbackRate=1;
     startClip(name,done);
   }
 }
 function startClip(name,done){
   busy=true;
   var v=clipEls[name];
-  try{ v.currentTime=0; }catch(e){}
+  if(v.currentTime>0.25){ try{ v.currentTime=0; }catch(e){} }
   var p=v.play(); if(p&&p.catch) p.catch(function(){});
   /* start fading in only once frames are actually flowing */
   var shown=false;
@@ -115,7 +132,7 @@ function startClip(name,done){
   setTimeout(show,180);
   v.onended=function(){
     v.classList.remove('on');
-    setTimeout(function(){ busy=false; if(done) done(); },560);
+    setTimeout(function(){ busy=false; try{ v.currentTime=0; }catch(e){} if(done) done(); },480);
   };
   return true;
 }
@@ -165,6 +182,7 @@ function frame(t){
   ctx.restore();
   pollGamepad();
   checkPending();
+  idleTick();
 }
 
 /* ---------- audio ---------- */
@@ -349,7 +367,7 @@ function pollGamepad(){
 /* ---------- lifecycle ---------- */
 document.addEventListener('visibilitychange',function(){
   if(document.hidden){
-    running=false; vIdle.pause(); Object.keys(clipEls).forEach(function(k){clipEls[k].pause();}); ambientEl.pause(); saveState();
+    running=false; idleEls.forEach(function(v){v.pause();}); Object.keys(clipEls).forEach(function(k){clipEls[k].pause();}); ambientEl.pause(); saveState();
     if(audioCtx) audioCtx.suspend();
   }else if(!running){
     running=true; requestAnimationFrame(frame);
