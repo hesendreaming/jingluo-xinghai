@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>鲸落星海</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;background:#04101f}
+  body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+  .stage{position:fixed;inset:0;overflow:hidden;background:#04101f}
+  video.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .55s ease,filter .55s ease,transform .55s ease;transform:scale(1.015);filter:blur(6px) brightness(1.06);will-change:opacity,filter,transform;pointer-events:none}
+  video.layer.on{opacity:1;transform:scale(1);filter:blur(0) brightness(1)}
+  #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #cornerBar{position:fixed;z-index:5;display:flex;gap:8px;top:max(14px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));opacity:.55;transition:opacity 1.2s}
+  #cornerBar.faded{opacity:.14}
+  .iconBtn{width:42px;height:42px;border-radius:50%;border:1px solid rgba(200,225,255,.22);background:rgba(10,30,55,.28);color:rgba(220,240,255,.85);font-size:17px;cursor:pointer;backdrop-filter:blur(6px)}
+  #setDot{position:fixed;z-index:5;right:max(16px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));width:34px;height:34px;border-radius:50%;border:1px solid rgba(200,225,255,.14);background:rgba(10,30,55,.2);color:rgba(210,235,255,.45);font-size:15px;cursor:pointer}
+  #portraitHint{position:fixed;left:50%;top:16%;transform:translateX(-50%);z-index:6;display:none;color:rgba(235,248,255,.92);background:rgba(8,30,55,.45);border:1px solid rgba(190,225,255,.3);padding:.6em 1.3em;border-radius:999px;font-size:16px;letter-spacing:.12em;pointer-events:none}
+  #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:20;opacity:0;pointer-events:none;color:#eaf6ff;background:rgba(8,30,55,.6);border:1px solid rgba(190,225,255,.35);padding:.55em 1.2em;border-radius:999px;font-size:15px;letter-spacing:.08em;transition:opacity .4s}
+  #toast.show{opacity:1}
+  .mask{position:fixed;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(3,10,22,.6);backdrop-filter:blur(5px);padding:20px}
+  .mask.open{display:flex}
+  .panel{width:min(480px,94vw);max-height:88vh;overflow-y:auto;border-radius:22px;padding:26px;color:#eaf4ff;background:linear-gradient(160deg,rgba(10,38,66,.96),rgba(6,20,40,.96));border:1px solid rgba(160,210,255,.3)}
+  .panel h2{font-size:23px;letter-spacing:.14em;margin-bottom:8px;font-weight:600}
+  .panel p{opacity:.8;font-size:15px;line-height:1.7}
+  .panel label{display:block;font-size:14px;opacity:.85;margin:16px 0 6px}
+  .panel input{width:100%;font-size:18px;padding:12px 14px;border-radius:12px;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(180,220,255,.35);outline:none;font-family:inherit}
+  .panel button{margin-top:20px;width:100%;padding:13px;border-radius:999px;border:1px solid rgba(180,220,255,.4);background:rgba(30,90,150,.55);color:#fff;font-size:17px;letter-spacing:.1em;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <video class="layer on" id="vIdle" src="assets/video/whale_idle_loop_web.mp4" muted loop playsinline preload="auto"></video>
+  <video class="layer act" data-clip="blink" src="assets/video/whale_blink_web.mp4" muted playsinline preload="auto"></video>
+  <video class="layer act" data-clip="spout" src="assets/video/whale_spout_web.mp4" muted playsinline preload="auto"></video>
+  <video class="layer act" data-clip="dive" src="assets/video/whale_dive_web.mp4" muted playsinline preload="auto"></video>
+  <video class="layer act" data-clip="roll" src="assets/video/whale_roll_web.mp4" muted playsinline preload="auto"></video>
+  <canvas id="fx"></canvas>
+</div>
+<div id="cornerBar">
+  <button class="iconBtn" id="muteBtn" type="button" aria-label="静音">♪</button>
+  <button class="iconBtn" id="fsBtn" type="button" aria-label="全屏">⛶</button>
+</div>
+<div id="portraitHint">请横屏观看以获得最佳海洋体验</div>
+<div id="toast"></div>
+<audio id="ambient" loop preload="auto"></audio>
+<button id="setDot" type="button" aria-label="设置">·</button>
+<div class="mask" id="setMask">
+  <div class="panel">
+    <h2>鲸落星海</h2>
+    <p>一片可以用指尖唤醒的深海。</p>
+    <label for="creatorName">创作者昵称（与理想社区账号一致）</label>
+    <input id="creatorName" maxlength="20" placeholder="填写你的理想社区昵称" autocomplete="off">
+    <button id="setClose" type="button">完成</button>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var CLIPS={
+  blink:'assets/video/whale_blink.mp4',
+  spout:'assets/video/whale_spout.mp4',
+  dive:'assets/video/whale_dive.mp4',
+  roll:'assets/video/whale_roll.mp4'
+};
+var vIdle=document.getElementById('vIdle');
+var clipEls={};
+document.querySelectorAll('video.act').forEach(function(v){ clipEls[v.dataset.clip]=v; });
+var busy=false, deepMode=false, muted=false;
+try{ var saved=JSON.parse(localStorage.getItem('jingluo:state')||'{}'); deepMode=!!saved.deep; muted=!!saved.muted; }catch(e){}
+function saveState(){ try{ localStorage.setItem('jingluo:state',JSON.stringify({deep:deepMode,muted:muted})); }catch(e){} }
+vIdle.play().catch(function(){});
+/* warm up decoders: play each action clip muted for a moment at load so first trigger has no decode stall */
+function warmUp(){
+  Object.keys(clipEls).forEach(function(k){
+    var v=clipEls[k];
+    v.muted=true;
+    var p=v.play();
+    if(p&&p.then) p.then(function(){ setTimeout(function(){ v.pause(); try{v.currentTime=0;}catch(e){} },120); }).catch(function(){});
+  });
+}
+if(document.readyState==='complete') setTimeout(warmUp,600);
+else window.addEventListener('load',function(){ setTimeout(warmUp,600); });
+var pendingClip=null,pendingDone=null;
+function playClip(name,done){
+  if(busy||pendingClip||!clipEls[name]) return false;
+  /* queue to idle loop boundary (anchor pose) for a seamless cut;
+     speed idle up slightly so the wait stays short and feels like anticipation */
+  pendingClip=name; pendingDone=done;
+  var dur=vIdle.duration||10, remain=dur-vIdle.currentTime;
+  if(remain>2.2) vIdle.playbackRate=1.7;
+  return true;
+}
+function checkPending(){
+  if(!pendingClip) return;
+  var dur=vIdle.duration||10, remain=dur-vIdle.currentTime;
+  if(remain<=0.32||vIdle.currentTime<0.25){
+    var name=pendingClip,done=pendingDone;
+    pendingClip=null;pendingDone=null;
+    vIdle.playbackRate=1;
+    startClip(name,done);
+  }
+}
+function startClip(name,done){
+  busy=true;
+  var v=clipEls[name];
+  try{ v.currentTime=0; }catch(e){}
+  var p=v.play(); if(p&&p.catch) p.catch(function(){});
+  /* start fading in only once frames are actually flowing */
+  var shown=false;
+  function show(){ if(shown) return; shown=true; v.classList.add('on'); }
+  if(v.requestVideoFrameCallback) v.requestVideoFrameCallback(show);
+  setTimeout(show,180);
+  v.onended=function(){
+    v.classList.remove('on');
+    setTimeout(function(){ busy=false; if(done) done(); },560);
+  };
+  return true;
+}
+
+/* ---------- fx particle layer ---------- */
+var canvas=document.getElementById('fx'), ctx=canvas.getContext('2d');
+var W=0,H=0,particles=[],rings=[],touchPt=null;
+function resize(){
+  var dpr=Math.min(window.devicePixelRatio||1,2);
+  W=window.innerWidth; H=window.innerHeight;
+  canvas.width=Math.round(W*dpr); canvas.height=Math.round(H*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  document.getElementById('portraitHint').style.display=(W<=H)?'block':'none';
+}
+var rt=null;
+window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(resize,100);});
+if(window.ResizeObserver) new ResizeObserver(function(){clearTimeout(rt);rt=setTimeout(resize,80);}).observe(document.body);
+function burst(x,y,n,gold){
+  for(var i=0;i<n;i++) particles.push({x:x+(Math.random()-0.5)*36,y:y+(Math.random()-0.5)*36,
+    vx:(Math.random()-0.5)*0.7,vy:-0.25-Math.random()*0.7,r:1+Math.random()*2.6,life:1,gold:gold&&Math.random()<0.6});
+}
+var running=true;
+function frame(t){
+  if(!running) return;
+  requestAnimationFrame(frame);
+  ctx.clearRect(0,0,W,H);
+  ctx.save(); ctx.globalCompositeOperation='lighter';
+  particles=particles.filter(function(p){
+    p.x+=p.vx+Math.sin(t*0.002+p.y*0.02)*0.3; p.y+=p.vy; p.life-=0.012;
+    if(p.life<=0) return false;
+    var col=p.gold?'255,224,170':'170,232,255';
+    var g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r*5);
+    g.addColorStop(0,'rgba('+col+','+(0.7*p.life)+')');
+    g.addColorStop(1,'rgba('+col+',0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(p.x,p.y,p.r*5,0,Math.PI*2); ctx.fill();
+    return true;
+  });
+  rings=rings.filter(function(r){
+    r.r+=3; r.life-=0.014;
+    if(r.life<=0) return false;
+    ctx.strokeStyle='rgba(190,235,255,'+(0.45*r.life)+')'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,Math.PI*2); ctx.stroke();
+    ctx.strokeStyle='rgba(190,235,255,'+(0.25*r.life)+')';
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r*0.7,0,Math.PI*2); ctx.stroke();
+    return true;
+  });
+  ctx.restore();
+  pollGamepad();
+  checkPending();
+}
+
+/* ---------- audio ---------- */
+var audioCtx=null, ambientEl=document.getElementById('ambient'), ambientStarted=false;
+(function makeAmbient(){
+  try{
+    var sr=22050,dur=12,n=sr*dur,buf=new Int16Array(n),last=0;
+    for(var i=0;i<n;i++){
+      var white=Math.random()*2-1; last=(last+0.02*white)/1.02;
+      var swell=0.65+0.35*Math.sin(i/sr*Math.PI*2/9)*Math.sin(i/sr*Math.PI*2/5.3+1.7);
+      var fade=Math.min(1,i/(sr*1.5),(n-i)/(sr*1.5));
+      buf[i]=Math.max(-1,Math.min(1,last*3.2*swell))*0.5*fade*32767;
+    }
+    var wav=new DataView(new ArrayBuffer(44+n*2));
+    function wstr(o,s){for(var k=0;k<s.length;k++)wav.setUint8(o+k,s.charCodeAt(k));}
+    wstr(0,'RIFF');wav.setUint32(4,36+n*2,true);wstr(8,'WAVEfmt ');
+    wav.setUint32(16,16,true);wav.setUint16(20,1,true);wav.setUint16(22,1,true);
+    wav.setUint32(24,sr,true);wav.setUint32(28,sr*2,true);wav.setUint16(32,2,true);wav.setUint16(34,16,true);
+    wstr(36,'data');wav.setUint32(40,n*2,true);
+    for(var j=0;j<n;j++) wav.setInt16(44+j*2,buf[j],true);
+    ambientEl.src=URL.createObjectURL(new Blob([wav.buffer],{type:'audio/wav'}));
+    ambientEl.volume=0.5;
+  }catch(e){}
+})();
+function startAmbient(){
+  if(ambientStarted||muted) return;
+  ambientStarted=true;
+  var p=ambientEl.play(); if(p&&p.catch) p.catch(function(){ambientStarted=false;});
+}
+function tone(kind){
+  if(muted) return;
+  try{
+    if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==='suspended') audioCtx.resume();
+    var t=audioCtx.currentTime;
+    if(kind==='song'){
+      var o=audioCtx.createOscillator(),g=audioCtx.createGain(),f=audioCtx.createBiquadFilter();
+      o.type='sine'; var base=247*(0.94+Math.random()*0.12);
+      o.frequency.setValueAtTime(base,t);
+      o.frequency.exponentialRampToValueAtTime(base*1.5,t+0.7);
+      o.frequency.exponentialRampToValueAtTime(base*0.82,t+1.6);
+      f.type='lowpass'; f.frequency.value=900;
+      g.gain.setValueAtTime(0.0001,t);
+      g.gain.exponentialRampToValueAtTime(0.14,t+0.35);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+1.9);
+      o.connect(f);f.connect(g);g.connect(audioCtx.destination); o.start(t);o.stop(t+2);
+    }else if(kind==='chime'){
+      [880,1174.7,1568].forEach(function(fr,i){
+        var o2=audioCtx.createOscillator(),g2=audioCtx.createGain();
+        o2.type='sine'; o2.frequency.value=fr;
+        g2.gain.setValueAtTime(0.0001,t+i*0.14);
+        g2.gain.exponentialRampToValueAtTime(0.09,t+i*0.14+0.05);
+        g2.gain.exponentialRampToValueAtTime(0.0001,t+i*0.14+1.4);
+        o2.connect(g2);g2.connect(audioCtx.destination); o2.start(t+i*0.14);o2.stop(t+i*0.14+1.5);
+      });
+    }else if(kind==='splash'){
+      var len=audioCtx.sampleRate*0.8, buf=audioCtx.createBuffer(1,len,audioCtx.sampleRate), d=buf.getChannelData(0);
+      for(var i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,1.5);
+      var src=audioCtx.createBufferSource(); src.buffer=buf;
+      var f2=audioCtx.createBiquadFilter(); f2.type='bandpass'; f2.frequency.value=1300; f2.Q.value=0.6;
+      var g3=audioCtx.createGain(); g3.gain.value=0.18;
+      src.connect(f2);f2.connect(g3);g3.connect(audioCtx.destination); src.start(t);
+    }
+  }catch(e){}
+}
+
+/* ---------- actions ---------- */
+function actBlink(x,y){ rings.push({x:x,y:y,r:8,life:1}); tone('song'); playClip('blink'); }
+function actSpout(){ tone('splash'); deepMode=false; saveState(); playClip('spout'); }
+function actDive(){ tone('song'); deepMode=true; saveState(); playClip('dive'); }
+function actRoll(x,y){
+  tone('chime');
+  burst(x||W/2,y||H/2,70,true);
+  if(!playClip('roll')){ /* clip not ready yet: star burst only */ }
+}
+
+/* ---------- gesture arbiter ---------- */
+var stage=document.getElementById('stage');
+var pointers={},downInfo=null,lastTap=null,tapTimer=null,cancelled=false;
+stage.addEventListener('pointerdown',function(e){
+  pointers[e.pointerId]={x:e.clientX,y:e.clientY};
+  if(Object.keys(pointers).length>=2){ cancelled=true; downInfo=null; touchPt=null; return; }
+  cancelled=false;
+  touchPt={x:e.clientX,y:e.clientY};
+  downInfo={x:e.clientX,y:e.clientY,t:performance.now(),moved:false};
+  burst(e.clientX,e.clientY,10,false);
+  wakeUI(); startAmbient();
+});
+stage.addEventListener('pointermove',function(e){
+  if(cancelled||!pointers[e.pointerId]) return;
+  pointers[e.pointerId]={x:e.clientX,y:e.clientY};
+  touchPt={x:e.clientX,y:e.clientY};
+  if(downInfo&&Math.hypot(e.clientX-downInfo.x,e.clientY-downInfo.y)>15) downInfo.moved=true;
+  burst(e.clientX,e.clientY,2,false);
+});
+function endPointer(e){
+  var was=pointers[e.pointerId];
+  delete pointers[e.pointerId];
+  if(!Object.keys(pointers).length){ touchPt=null; cancelled=false; }
+  if(cancelled||!downInfo||!was){ downInfo=null; return; }
+  var dx=e.clientX-downInfo.x, dy=e.clientY-downInfo.y, dt=performance.now()-downInfo.t;
+  var vertical=Math.abs(dy)>H*0.15&&Math.abs(dy)>Math.abs(dx)*1.6;
+  if(vertical&&dy<0) actSpout();
+  else if(vertical&&dy>0) actDive();
+  else if(!downInfo.moved&&dt<500){
+    var now=performance.now();
+    if(lastTap&&now-lastTap.t<280&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<90){
+      clearTimeout(tapTimer); lastTap=null; actRoll(e.clientX,e.clientY);
+    }else{
+      lastTap={x:e.clientX,y:e.clientY,t:now};
+      var tx=e.clientX,ty=e.clientY;
+      tapTimer=setTimeout(function(){ lastTap=null; actBlink(tx,ty); },280);
+    }
+  }
+  downInfo=null;
+}
+stage.addEventListener('pointerup',endPointer);
+stage.addEventListener('pointercancel',endPointer);
+
+/* ---------- corner UI ---------- */
+var cornerBar=document.getElementById('cornerBar'),uiTimer=null;
+function wakeUI(){
+  cornerBar.classList.remove('faded');
+  clearTimeout(uiTimer);
+  uiTimer=setTimeout(function(){cornerBar.classList.add('faded');},3500);
+}
+wakeUI();
+var muteBtn=document.getElementById('muteBtn');
+function paintMute(){ muteBtn.textContent=muted?'✕':'♪'; muteBtn.style.opacity=muted?'0.55':'1'; }
+paintMute();
+muteBtn.addEventListener('click',function(){
+  muted=!muted; saveState(); paintMute(); wakeUI();
+  if(muted) ambientEl.pause(); else { ambientStarted=false; startAmbient(); }
+});
+var fsBtn=document.getElementById('fsBtn'),toastEl=document.getElementById('toast'),toastTimer=null;
+function toast(msg){
+  toastEl.textContent=msg; toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){toastEl.classList.remove('show');},2400);
+}
+document.addEventListener('fullscreenchange',function(){ fsBtn.textContent=document.fullscreenElement?'⤢':'⛶'; });
+fsBtn.addEventListener('click',function(){
+  wakeUI();
+  if(document.fullscreenElement){ document.exitFullscreen(); return; }
+  var el=document.documentElement,req=el.requestFullscreen||el.webkitRequestFullscreen;
+  if(!req){ toast('当前浏览器不支持全屏，仍可直接互动'); return; }
+  try{ var r=req.call(el); if(r&&r.catch) r.catch(function(){toast('全屏被拒绝，仍可在当前画面互动');}); }
+  catch(e){ toast('全屏被拒绝，仍可在当前画面互动'); }
+});
+
+/* ---------- light / dark ---------- */
+var schemeMQ=window.matchMedia('(prefers-color-scheme: dark)');
+function applyScheme(){
+  document.querySelector('.stage').style.filter=schemeMQ.matches?'brightness(0.92) saturate(1.05)':'brightness(1.08) saturate(1.02)';
+}
+applyScheme();
+if(schemeMQ.addEventListener) schemeMQ.addEventListener('change',applyScheme);
+
+/* ---------- gamepad ---------- */
+var padPrev=[],padWarned=false;
+window.addEventListener('gamepadconnected',function(e){
+  if(e.gamepad&&e.gamepad.mapping!=='standard'&&!padWarned){ padWarned=true; toast('该手柄可能不受支持'); }
+});
+function pollGamepad(){
+  var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
+  for(var i=0;i<pads.length;i++){ if(pads[i]&&pads[i].connected){ gp=pads[i]; break; } }
+  if(!gp) return;
+  var ax=gp.axes[0]||0,ay=gp.axes[1]||0;
+  if(Math.abs(ax)>0.16||Math.abs(ay)>0.16){
+    var px=(touchPt?touchPt.x:W/2)+ax*16, py=(touchPt?touchPt.y:H/2)+ay*16;
+    px=Math.max(10,Math.min(W-10,px)); py=Math.max(10,Math.min(H-10,py));
+    touchPt={x:px,y:py}; burst(px,py,2,false);
+  }
+  var map={0:function(){actBlink(W/2,H/2);},3:actSpout,1:actDive,2:function(){actRoll(W/2,H/2);}};
+  Object.keys(map).forEach(function(b){
+    var pressed=gp.buttons[b]&&gp.buttons[b].pressed;
+    if(pressed&&!padPrev[b]) map[b]();
+    padPrev[b]=pressed;
+  });
+}
+
+/* ---------- lifecycle ---------- */
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden){
+    running=false; vIdle.pause(); Object.keys(clipEls).forEach(function(k){clipEls[k].pause();}); ambientEl.pause(); saveState();
+    if(audioCtx) audioCtx.suspend();
+  }else if(!running){
+    running=true; requestAnimationFrame(frame);
+    vIdle.play().catch(function(){});
+    if(busy) Object.keys(clipEls).forEach(function(k){ if(clipEls[k].classList.contains('on')) clipEls[k].play().catch(function(){}); });
+    if(!muted&&ambientStarted) ambientEl.play().catch(function(){});
+  }
+});
+window.addEventListener('pagehide',function(){ ambientEl.pause(); saveState(); });
+
+/* settings */
+var mask=document.getElementById('setMask'),creator=document.getElementById('creatorName');
+try{ creator.value=localStorage.getItem('jingluo:creator')||''; }catch(e){}
+document.getElementById('setDot').addEventListener('click',function(){ mask.classList.add('open'); });
+document.getElementById('setClose').addEventListener('click',function(){
+  try{ localStorage.setItem('jingluo:creator',creator.value.trim()); }catch(e){}
+  mask.classList.remove('open');
+});
+mask.addEventListener('pointerdown',function(e){ if(e.target===mask) mask.classList.remove('open'); });
+
+resize();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
