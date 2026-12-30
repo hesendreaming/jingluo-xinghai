@@ -36,7 +36,7 @@ const CLIPS = {
   blink:'assets/video/whale_blink_web.mp4',
   spout:'assets/video/whale_spout_v4.mp4',
   dive :'assets/video/whale_dive_web.mp4',
-  roll :'assets/video/whale_roll_v4.mp4'
+  roll :'assets/video/whale_roll_v5.mp4'
 };
 const ALIGN = {  // 触发侧对齐，v5 待机 refit（fit_align 待机帧 vs 动作首帧，MAE 22/16/18/17 -> 14/12/12/12）
   blink:{scale:1.240, dx:+0.115, dy: 0.000},
@@ -54,8 +54,8 @@ const RETURN = {  // v5 待机 refit（fit_return.py，排除循环溶解区；d
          align:{scale:0.970, dx:+0.055, dy:+0.010}},
   dive :{idleT:1.667,  startBeforeEnd:0.29, dur:0.95, star:1.0,
          align:{scale:1.010, dx:+0.040, dy:-0.065}},
-  roll :{idleT:3.333,  startBeforeEnd:0.67, dur:1.10, star:0.85,
-         align:{scale:1.000, dx:-0.035, dy:-0.005}}
+  roll :{idleT:5.083,  startBeforeEnd:0.46, dur:1.30, star:0.9,
+         align:{scale:1.080, dx: 0.000, dy:-0.010}}
 };
 const BLINK_SEG = {start:0.8, end:3.6};
 const IDLE_T0 = 0.5;          // v5: 7.21s 循环体在文件中的起点（首尾各 0.5s 把手帧）
@@ -230,7 +230,7 @@ async function trigger(name){
   if(state!=='idle'||trans||glFade)return false;
   if(handoff)finishHandoff();
   if(name==='blink')return triggerBlink();
-  const v=V[name]; state='toAction'; activeAction=name; v.playbackRate=1; spoutMasked=false;
+  const v=V[name]; state='toAction'; activeAction=name; v.playbackRate=1; spoutMasked=false; rollMasked=false;
   if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
   else starlight(0,0.85);
   try{await v.play();}catch(e){}
@@ -277,7 +277,7 @@ async function triggerBlink(){
   stats.transitions.push({from:cur,to:'blink(mask)',dur:0.35,at:now()});
   return true;
 }
-let blinkPhase=null,blinkT0=0,holdProg=null,spoutMasked=false;
+let blinkPhase=null,blinkT0=0,holdProg=null,spoutMasked=false,rollMasked=false;
 
 /* ---------- particles: starlight + quality bubbles (sprites, rAF only while alive) ---------- */
 function makeSprite(size,draw){
@@ -468,11 +468,16 @@ function frame(){
   // action end -> return
   if(state==='action'&&activeAction){
     const v=V[activeAction];
-    // tail speed ramp: dive/roll ease toward cruise speed before return dissolve
-    if(v.duration&&(activeAction==='dive'||activeAction==='roll')){
+    // tail speed ramp: dive eases toward cruise speed before return dissolve
+    // (roll v5 asset already slow-mos into the belly peak; no player ramp)
+    if(v.duration&&activeAction==='dive'){
       const tEnd=v.duration-RETURN[activeAction].startBeforeEnd;
       const k=Math.min(Math.max((v.currentTime-(tEnd-1.6))/1.6,0),1);
-      v.playbackRate=1-(activeAction==='dive'?0.38:0.15)*(k*k*(3-2*k));
+      v.playbackRate=1-0.38*(k*k*(3-2*k));
+    }
+    // roll belly-peak starlight: masks the melt back to cruise (no un-roll shown)
+    if(activeAction==='roll'&&!rollMasked&&v.currentTime>=4.2){
+      rollMasked=true; starlight(0,0.75);
     }
     // spout asset repair zone (jump-cut dissolve 7.0-7.5s): starlight burst masks it
     if(activeAction==='spout'&&!spoutMasked&&v.currentTime>=6.88){
