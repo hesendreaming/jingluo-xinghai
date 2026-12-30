@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>鲸落星海 · 纯视频版 v4</title>
+<title>鲸落星海 · 纯视频版 v7</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg">
+<link rel="preload" as="image" href="assets/poster.jpg?v=7">
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -16,7 +16,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg" alt="">
+<img id="poster" src="assets/poster.jpg?v=7" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -30,13 +30,14 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
+const ASSET_V='?v=7'; // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
-  idleA:'assets/video/whale_idle_v5.mp4',
-  idleB:'assets/video/whale_idle_v5.mp4',
-  blink:'assets/video/whale_blink_web.mp4',
-  spout:'assets/video/whale_spout_v4.mp4',
-  dive :'assets/video/whale_dive_web.mp4',
-  roll :'assets/video/whale_roll_v5.mp4'
+  idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
+  idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
+  blink:'assets/video/whale_blink_web.mp4'+ASSET_V,
+  spout:'assets/video/whale_spout_v4.mp4'+ASSET_V,
+  dive :'assets/video/whale_dive_web.mp4'+ASSET_V,
+  roll :'assets/video/whale_roll_v5.mp4'+ASSET_V
 };
 const ALIGN = {  // 触发侧对齐，v5 待机 refit（fit_align 待机帧 vs 动作首帧，MAE 22/16/18/17 -> 14/12/12/12）
   blink:{scale:1.240, dx:+0.115, dy: 0.000},
@@ -112,7 +113,11 @@ void main(){
   else if(uMode<1.5){
     float field=n*0.75+(uv.y-0.5)*uDirY*0.45+0.125;
     float th=uProg*1.25-0.125;
-    alpha=smoothstep(th-0.14,th+0.14,field);
+    // v7 fix: alpha must go 0->1 as prog 0->1 (A dissolves into B).
+    // The old smoothstep(th,field) ran B->A: instant cut to B at dissolve
+    // start, drift back to A, then a hard snap to B at finish. Latent since
+    // the first preview; v6 belly->cruise return exposed it fully.
+    alpha=1.0-smoothstep(th-0.14,th+0.14,field);
   } else {
     vec2 d=(uv-uMaskC)/uMaskR;
     alpha=(1.0-smoothstep(0.28,1.0,length(d)))*uProg;
@@ -175,6 +180,7 @@ addEventListener('resize',resize);resize();
 let cur='idleA', nxt=null, mode=0, progT=0, dirY=0;
 let state='idle';               // idle | toAction | action | toIdle | blink
 let trans=null;
+let alignSettle=null;           // post-dissolve align easing tail (trigger side)
 let activeAction=null, idleCur='idleA', idleStandby='idleB';
 let handoff=null;               // {from,to,t0} direct-video opacity crossfade (identical frames)
 let blinkSwap=null;             // {to,t0} GL-mode idle swap after handle overlap
@@ -182,6 +188,16 @@ let glVisible=false, glFade=null; // {t0,from,to,res}
 const stats={transitions:[],frameTimes:[],maxDecoders:0};
 const now=()=>performance.now()/1000;
 function decodersPlaying(){return Object.values(V).filter(v=>!v.paused&&!v.ended).length;}
+function waitSeeked(v,timeout=350){
+  // Quick re-trigger after return: currentTime=0 seek may still be pending;
+  // playing before it lands flashes the action's last frame (e.g. belly).
+  return new Promise(res=>{
+    if(!v.seeking)return res();
+    let done=false;const fin=()=>{if(!done){done=true;res();}};
+    v.addEventListener('seeked',fin,{once:true});
+    setTimeout(fin,timeout);
+  });
+}
 function waitFirstFrame(v,timeout=180){
   return new Promise(res=>{
     let done=false;const fin=()=>{if(!done){done=true;res();}};
@@ -216,8 +232,21 @@ function startTransition(to,{dur=0.5,dir=0,align=null,alignDur=null,onDone=null}
   stats.transitions.push({from,to,dur,at:now()});
 }
 function finishTransition(){
-  const {from,to,onDone}=trans; trans=null; cur=to; nxt=null; mode=0; progT=0;
-  if(onDone)onDone(from,to);
+  const t=trans; trans=null;
+  // v7 fix: trigger-side align eases over dur+0.7s, longer than the dissolve.
+  // Snapping GL off at dissolve end jumped scale ~1.10->1.0 in one frame
+  // (spout/dive/roll start jump). Keep GL drawing the aligned B frame
+  // (mode=1, prog=1) until align reaches identity, then fade GL out.
+  if(t.alignFrom&&t.alignDur>t.dur){
+    alignSettle={from:t.from,to:t.to,t0:t.t0,dur:t.alignDur,align:t.alignFrom};
+    cur=t.from; nxt=t.to; mode=1; progT=1;
+  }else{cur=t.to; nxt=null; mode=0; progT=0;}
+  if(t.onDone)t.onDone(t.from,t.to);
+}
+function finishAlignSettle(){
+  if(!alignSettle)return;
+  cur=alignSettle.to; nxt=null; mode=0; progT=0; alignSettle=null;
+  gl.uniform3f(U.uAlign,1,0,0);
 }
 function finishHandoff(){
   if(!handoff)return;
@@ -233,6 +262,8 @@ async function trigger(name){
   const v=V[name]; state='toAction'; activeAction=name; v.playbackRate=1; spoutMasked=false; rollMasked=false;
   if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
   else starlight(0,0.85);
+  if(v.currentTime>0.05)v.currentTime=0;
+  await waitSeeked(v);
   try{await v.play();}catch(e){}
   await waitFirstFrame(v);
   await bringUpGL(idleCur);
@@ -241,19 +272,21 @@ async function trigger(name){
       state='action';
       showLayer(name,1);                    // action continues as direct video
       const idle=V[idleCur]; idle.pause(); idle.currentTime=RETURN[name].idleT; hideLayer(idleCur);
-      await fadeOutGL();                    // GL off during action playback
+      if(!alignSettle)await fadeOutGL();    // else frame loop fades GL after align settles
     }});
   return true;
 }
 async function returnToIdle(){
   const name=activeAction, idle=V[idleCur], R=RETURN[name];
   state='toIdle';
+  if(alignSettle)finishAlignSettle();       // safety: never stack GL phases
   // 星光遮罩在溶解前升起，覆盖切换点（沿鲸身分布，非一排气泡）
   if(name==='spout')starlight(-1,R.star); else if(name==='dive')starlight(1,R.star);
   else starlight(0,R.star);
   // 先升 GL（与下层动作画面相同），再启动已预定位的待机，
   // 使溶解开始时待机恰在拟合切入点 idleT 附近，无 seek 顿挫。
   await bringUpGL(name);
+  await waitSeeked(idle);
   try{await idle.play();}catch(e){}
   await waitFirstFrame(idle);
   startTransition(idleCur,{dur:R.dur,align:R.align,alignDur:R.dur,
@@ -523,6 +556,13 @@ function frame(){
       gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
     }else gl.uniform3f(U.uAlign,1,0,0);
     if(k>=1&&holdProg==null)finishTransition();
+  }else if(alignSettle){
+    // dissolve done, align still easing to identity over the raw action layer
+    const e=Math.min((now()-alignSettle.t0)/alignSettle.dur,1);
+    const s=1-e*e*(3-2*e),a=alignSettle.align;
+    mode=1;progT=1;
+    gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+    if(e>=1){finishAlignSettle();fadeOutGL();}
   }else if(state!=='blink'){progT=0;if(glVisible)gl.uniform3f(U.uAlign,1,0,0);}
 
   // GL fade in/out over identical frame underneath
@@ -568,7 +608,7 @@ function frame(){
     parseInt(params.get('delay')||'800'));
 })();
 
-window.__rescue={trigger,starlight,state:()=>({state,cur,nxt,mode,progT,glVisible,decoders:decodersPlaying(),
+window.__rescue={trigger,starlight,state:()=>({state,cur,nxt,mode,progT,glVisible,settle:!!alignSettle,decoders:decodersPlaying(),
   times:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,+v.currentTime.toFixed(2)]))}),
   stats:()=>({maxDecoders:stats.maxDecoders,uploads,fps:+fpsEMA.toFixed(1),
     transitions:stats.transitions,
