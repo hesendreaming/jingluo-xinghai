@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>鲸落星海 · 纯视频版 v2</title>
+<title>鲸落星海 · 纯视频版 v3</title>
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -18,7 +18,7 @@
 <div id="hud"></div>
 <script>
 'use strict';
-/* 纯视频版 v2（2026-12-30 Rena 反馈修复）：
+/* 纯视频版 v3（2026-12-30：12s 长待机 + 返回衔接修复）：
    - 待机素材 whale_idle_v2.mp4：原片 0–4.75s（避开 4.75s 后冻结尾）中切对调 + 0.5s 溶解，
      循环体 4.25s，文件首尾各带 0.5s 重叠把手帧（与循环另一端逐帧相同）。
    - 常态渲染走 <video> 直显（硬件解码+合成器），WebGL 只在转场/眨眼蒙版时升起，
@@ -27,23 +27,35 @@
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
 const CLIPS = {
-  idleA:'assets/video/whale_idle_v2.mp4',
-  idleB:'assets/video/whale_idle_v2.mp4',
+  idleA:'assets/video/whale_idle_long.mp4',
+  idleB:'assets/video/whale_idle_long.mp4',
   blink:'assets/video/whale_blink_web.mp4',
   spout:'assets/video/whale_spout_web.mp4',
   dive :'assets/video/whale_dive_web.mp4',
   roll :'assets/video/whale_roll_web.mp4'
 };
-const ALIGN = {  // 离线边缘拟合；MAE: blink22.6→9.8 spout11.1→4.6 dive18.8→5.6 roll20.7→6.6
-  blink:{scale:1.255, dx:+0.129, dy: 0.000},
+const ALIGN = {  // 触发侧对齐，按新待机首帧复核（fit_return.py 同法拟合，取新旧较优者）
+  blink:{scale:1.160, dx:+0.155, dy:-0.020},
   spout:{scale:0.995, dx:-0.010, dy:-0.022},
-  dive :{scale:0.995, dx:+0.029, dy:+0.056},
+  dive :{scale:0.990, dx:+0.040, dy:+0.025},
   roll :{scale:1.020, dx:+0.105, dy: 0.000}
 };
+/* 返回侧参数（fit_return.py 对新待机重算，2026-12-30）：
+   idleT=动作播放期间隐藏预定位的待机切入点（文件时间，含 0.5s 前把手）；
+   startBeforeEnd=动作结束前多少秒启动返回溶解；dur=溶解时长；
+   align=把待机帧拟合到动作尾帧的变换，溶解中缓动回恒等；
+   star=返回星光遮罩强度。换待机素材后重跑 fit_return.py 更新此表。 */
+const RETURN = {
+  spout:{idleT:0.833,  startBeforeEnd:0.42, dur:0.85, star:0.9,
+         align:{scale:1.020, dx:+0.010, dy:+0.045}},
+  dive :{idleT:10.083, startBeforeEnd:0.29, dur:0.85, star:1.0,
+         align:{scale:1.020, dx:-0.020, dy:-0.020}},
+  roll :{idleT:8.417,  startBeforeEnd:0.67, dur:1.00, star:0.8,
+         align:{scale:1.010, dx:-0.100, dy:+0.030}}
+};
 const BLINK_SEG = {start:0.8, end:3.6};
-const IDLE_T0 = 0.5;          // 循环体在文件中的起点（前把手 0.5s）
-const IDLE_HANDOFF_T = 4.25;  // 到此启动备用路（把手区逐帧相同）
-const IDLE_ANCHOR_T = 2.625;  // 溶解中点≈锚点姿态，动作返回预置于此
+const IDLE_T0 = 0.5;          // 12s 循环体在文件中的起点（首尾各 0.5s 把手帧）
+const IDLE_HANDOFF_T = 12.0;  // 到此启动备用路（把手区逐帧相同，零重影交接）
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
 const STILL = params.has('still');   // 截图用：冻结粒子时钟
@@ -190,9 +202,9 @@ function fadeOutGL(){
   return new Promise(res=>{glFade={t0:now(),from:1,to:0,res:()=>{
     canvas.style.visibility='hidden';canvas.style.opacity=0;glVisible=false;res();}};});
 }
-function startTransition(to,{dur=0.5,dir=0,align=null,onDone=null}={}){
+function startTransition(to,{dur=0.5,dir=0,align=null,alignDur=null,onDone=null}={}){
   const from=cur; nxt=to; mode=1; dirY=dir; progT=0;
-  trans={from,to,t0:now(),dur,onDone,alignFrom:align};
+  trans={from,to,t0:now(),dur,onDone,alignFrom:align,alignDur:alignDur??(dur+0.7)};
   stats.transitions.push({from,to,dur,at:now()});
 }
 function finishTransition(){
@@ -220,20 +232,24 @@ async function trigger(name){
     align:ALIGN[name],onDone:async()=>{
       state='action';
       showLayer(name,1);                    // action continues as direct video
-      const idle=V[idleCur]; idle.pause(); idle.currentTime=IDLE_ANCHOR_T; hideLayer(idleCur);
+      const idle=V[idleCur]; idle.pause(); idle.currentTime=RETURN[name].idleT; hideLayer(idleCur);
       await fadeOutGL();                    // GL off during action playback
     }});
   return true;
 }
 async function returnToIdle(){
-  const name=activeAction, idle=V[idleCur];
+  const name=activeAction, idle=V[idleCur], R=RETURN[name];
   state='toIdle';
-  if(name==='spout')starlight(-1,0.6); else if(name==='dive')starlight(1,0.6);
-  else starlight(0,0.5);
+  // 星光遮罩在溶解前升起，覆盖切换点（沿鲸身分布，非一排气泡）
+  if(name==='spout')starlight(-1,R.star); else if(name==='dive')starlight(1,R.star);
+  else starlight(0,R.star);
+  // 先升 GL（与下层动作画面相同），再启动已预定位的待机，
+  // 使溶解开始时待机恰在拟合切入点 idleT 附近，无 seek 顿挫。
+  await bringUpGL(name);
   try{await idle.play();}catch(e){}
   await waitFirstFrame(idle);
-  await bringUpGL(name);
-  startTransition(idleCur,{dur:0.6,dir:name==='spout'?-1:name==='dive'?1:0,onDone:async()=>{
+  startTransition(idleCur,{dur:R.dur,align:R.align,alignDur:R.dur,
+    dir:name==='spout'?-1:name==='dive'?1:0,onDone:async()=>{
     showLayer(idleCur,1);
     const v=V[name]; v.pause(); v.currentTime=0; hideLayer(name);
     activeAction=null;
@@ -444,7 +460,7 @@ function frame(){
   // action end -> return
   if(state==='action'&&activeAction){
     const v=V[activeAction];
-    if(v.duration&&v.currentTime>=v.duration-0.55)returnToIdle();
+    if(v.duration&&v.currentTime>=v.duration-RETURN[activeAction].startBeforeEnd)returnToIdle();
   }
   // blink mask envelope + idle swap inside GL via handle overlap
   if(state==='blink'){
@@ -480,7 +496,7 @@ function frame(){
     progT=k*k*(3-2*k);
     if(trans.alignFrom){
       const el=holdProg!=null?holdProg*trans.dur:now()-trans.t0;
-      const e=Math.min(el/(trans.dur+0.7),1),s=1-e*e*(3-2*e),a=trans.alignFrom;
+      const e=Math.min(el/trans.alignDur,1),s=1-e*e*(3-2*e),a=trans.alignFrom;
       gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
     }else gl.uniform3f(U.uAlign,1,0,0);
     if(k>=1&&holdProg==null)finishTransition();
