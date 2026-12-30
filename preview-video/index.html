@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>鲸落星海 · 纯视频救援原型</title>
+<title>鲸落星海 · 纯视频版 v2</title>
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
-  #gl{position:absolute;inset:0;width:100%;height:100%;display:block}
-  #fx{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-  video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:0;top:0}
-  #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre}
+  video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
+  #gl{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;visibility:hidden;z-index:3;pointer-events:none}
+  #fx{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;pointer-events:none}
+  #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre;z-index:5}
 </style>
 </head>
 <body>
@@ -18,40 +18,50 @@
 <div id="hud"></div>
 <script>
 'use strict';
-/* 纯视频救援原型：无缝待机(中切溶解) + 双缓冲乒乓 + WebGL水波溶解转场 + 气泡遮罩
-   解码纪律：常态1路解码；转场瞬间2路(0.35-0.6s)；动作期间待机暂停并隐藏seek；
-   例外：眨眼局部蒙版需要待机继续播放，2.8s双路解码（已标注风险）。 */
+/* 纯视频版 v2（2026-12-30 Rena 反馈修复）：
+   - 待机素材 whale_idle_v2.mp4：原片 0–4.75s（避开 4.75s 后冻结尾）中切对调 + 0.5s 溶解，
+     循环体 4.25s，文件首尾各带 0.5s 重叠把手帧（与循环另一端逐帧相同）。
+   - 常态渲染走 <video> 直显（硬件解码+合成器），WebGL 只在转场/眨眼蒙版时升起，
+     升起/落下各 130ms 与下层同一画面交叉淡化，避免色彩/帧跳变。
+   - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
+   - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
+   解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
 const CLIPS = {
-  idleA:'assets/video/whale_idle_seamless.mp4',
-  idleB:'assets/video/whale_idle_seamless.mp4',
+  idleA:'assets/video/whale_idle_v2.mp4',
+  idleB:'assets/video/whale_idle_v2.mp4',
   blink:'assets/video/whale_blink_web.mp4',
   spout:'assets/video/whale_spout_web.mp4',
   dive :'assets/video/whale_dive_web.mp4',
   roll :'assets/video/whale_roll_web.mp4'
 };
-/* 各动作首帧相对待机锚点的构图对齐（离线拟合，scale>1为放大，dx/dy为画面比例）
-   转场时从拟合值缓动回恒等，掩盖构图跳变；数值由离线分析填入 */
-const ALIGN = {  // 离线边缘拟合结果；dy已换算为uv(y向上)符号。MAE: blink22.6→9.8 spout11.1→4.6 dive18.8→5.6 roll20.7→6.6
+const ALIGN = {  // 离线边缘拟合；MAE: blink22.6→9.8 spout11.1→4.6 dive18.8→5.6 roll20.7→6.6
   blink:{scale:1.255, dx:+0.129, dy: 0.000},
   spout:{scale:0.995, dx:-0.010, dy:-0.022},
   dive :{scale:0.995, dx:+0.029, dy:+0.056},
   roll :{scale:1.020, dx:+0.105, dy: 0.000}
 };
-const BLINK_SEG = {start:0.8, end:3.6};      // 只用含眨眼的2.8s片段，缩短双解码
-const IDLE_ANCHOR_T = 2.4;                    // 无缝待机溶解中点≈锚点姿态，动作返回时预置于此
+const BLINK_SEG = {start:0.8, end:3.6};
+const IDLE_T0 = 0.5;          // 循环体在文件中的起点（前把手 0.5s）
+const IDLE_HANDOFF_T = 4.25;  // 到此启动备用路（把手区逐帧相同）
+const IDLE_ANCHOR_T = 2.625;  // 溶解中点≈锚点姿态，动作返回预置于此
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
+const STILL = params.has('still');   // 截图用：冻结粒子时钟
 
-/* ---------- video elements ---------- */
+/* ---------- video elements (stage layers) ---------- */
 const V = {};
 for (const [name,src] of Object.entries(CLIPS)){
   const v=document.createElement('video');
   v.src=src; v.muted=true; v.playsInline=true; v.preload='auto';
   v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
+  v.className='stage';
+  v.style.zIndex = name.startsWith('idle') ? 1 : 2;
   document.body.appendChild(v); V[name]=v;
 }
+function showLayer(name,opacity=1){const v=V[name];v.style.visibility='visible';v.style.opacity=opacity;}
+function hideLayer(name){const v=V[name];v.style.opacity=0;v.style.visibility='hidden';}
 
-/* ---------- WebGL ---------- */
+/* ---------- WebGL (transitions + blink mask only) ---------- */
 const canvas=document.getElementById('gl');
 const glOpts={antialias:false,alpha:false,preserveDrawingBuffer:params.has('shot')};
 const gl=canvas.getContext('webgl2',glOpts)||canvas.getContext('webgl',glOpts);
@@ -61,9 +71,9 @@ const FS=`
 precision highp float;varying vec2 uv;
 uniform sampler2D texA,texB;
 uniform float uProg,uTime,uMode,uDirY;
-uniform vec3 uAlign;            // scale,dx,dy applied to B
-uniform vec2 uCoverS,uCoverO;   // cover-fit transform
-uniform vec2 uMaskC,uMaskR;     // blink ellipse center/radii (uv space, y up)
+uniform vec3 uAlign;
+uniform vec2 uCoverS,uCoverO;
+uniform vec2 uMaskC,uMaskR;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
@@ -80,17 +90,17 @@ void main(){
   vec3 colB=texture2D(texB,cover(alignB(uv))-distort).rgb;
   float alpha;
   if(uMode<0.5){ alpha=0.0; }
-  else if(uMode<1.5){ // 水波溶解：噪声阈值 + 方向扫掠
+  else if(uMode<1.5){
     float field=n*0.75+(uv.y-0.5)*uDirY*0.45+0.125;
     float th=uProg*1.25-0.125;
     alpha=smoothstep(th-0.14,th+0.14,field);
-  } else {            // 眨眼局部椭圆羽化蒙版
+  } else {
     vec2 d=(uv-uMaskC)/uMaskR;
     alpha=(1.0-smoothstep(0.55,1.0,length(d)))*uProg;
   }
   vec3 col=mix(colA,colB,alpha);
   float band=alpha*(1.0-alpha)*4.0;
-  col+=band*caustic*vec3(0.02,0.09,0.13)*amp;   // 转场边缘焦散辉光
+  col+=band*caustic*vec3(0.02,0.09,0.13)*amp;
   gl_FragColor=vec4(col,1.0);
 }`;
 function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
@@ -110,7 +120,7 @@ gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
 const TEX={},lastUpload={};
 for(const name of Object.keys(CLIPS)){
   const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
-  const wrap=IS_GL2?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE; // WebGL1下NPOT纹理只能CLAMP，否则纹理不完整变黑
+  const wrap=IS_GL2?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE;
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wrap);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wrap);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -126,6 +136,8 @@ function upload(name,unit){
     lastUpload[name]=v.currentTime;uploads++;
   }
 }
+const fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+let fxDpr=1;
 function resize(){
   const dpr=Math.min(devicePixelRatio||1,1.5);
   let w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
@@ -134,15 +146,19 @@ function resize(){
   const va=1680/720,ca=w/h;let sx=1,sy=1,ox=0,oy=0;
   if(ca>va){sy=va/ca;oy=(1-sy)/2;}else{sx=ca/va;ox=(1-sx)/2;}
   gl.uniform2f(U.uCoverS,sx,sy);gl.uniform2f(U.uCoverO,ox,oy);
-  const fx=document.getElementById('fx');fx.width=innerWidth;fx.height=innerHeight;
+  fxDpr=dpr;fx.width=Math.round(innerWidth*dpr);fx.height=Math.round(innerHeight*dpr);
+  fctx.setTransform(dpr,0,0,dpr,0,0);
 }
 addEventListener('resize',resize);resize();
 
 /* ---------- state machine ---------- */
 let cur='idleA', nxt=null, mode=0, progT=0, dirY=0;
 let state='idle';               // idle | toAction | action | toIdle | blink
-let trans=null;                 // {from,to,t0,dur,onDone,alignFrom}
-let activeAction=null, idleCur='idleA', idleStandby='idleB', handoffArmed=true;
+let trans=null;
+let activeAction=null, idleCur='idleA', idleStandby='idleB';
+let handoff=null;               // {from,to,t0} direct-video opacity crossfade (identical frames)
+let blinkSwap=null;             // {to,t0} GL-mode idle swap after handle overlap
+let glVisible=false, glFade=null; // {t0,from,to,res}
 const stats={transitions:[],frameTimes:[],maxDecoders:0};
 const now=()=>performance.now()/1000;
 function decodersPlaying(){return Object.values(V).filter(v=>!v.paused&&!v.ended).length;}
@@ -154,7 +170,27 @@ function waitFirstFrame(v,timeout=180){
     setTimeout(fin,timeout);
   });
 }
-async function startTransition(to,{dur=0.5,dir=0,align=null,onDone=null}={}){
+function drawGL(){
+  gl.uniform1f(U.uProg,progT);gl.uniform1f(U.uTime,now());
+  gl.uniform1f(U.uMode,mode);gl.uniform1f(U.uDirY,dirY);
+  upload(cur,0);
+  if(nxt)upload(nxt,1); else upload(cur,1);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+/* Raise GL over the identical video frame underneath, 130ms crossfade. */
+function bringUpGL(fromName){
+  cur=fromName; mode=0; progT=0; nxt=null;
+  gl.uniform3f(U.uAlign,1,0,0);
+  drawGL();
+  canvas.style.visibility='visible';
+  return new Promise(res=>{glFade={t0:now(),from:0,to:1,res};glVisible=true;});
+}
+/* Lower GL revealing the identical video frame underneath. */
+function fadeOutGL(){
+  return new Promise(res=>{glFade={t0:now(),from:1,to:0,res:()=>{
+    canvas.style.visibility='hidden';canvas.style.opacity=0;glVisible=false;res();}};});
+}
+function startTransition(to,{dur=0.5,dir=0,align=null,onDone=null}={}){
   const from=cur; nxt=to; mode=1; dirY=dir; progT=0;
   trans={from,to,t0:now(),dur,onDone,alignFrom:align};
   stats.transitions.push({from,to,dur,at:now()});
@@ -163,106 +199,205 @@ function finishTransition(){
   const {from,to,onDone}=trans; trans=null; cur=to; nxt=null; mode=0; progT=0;
   if(onDone)onDone(from,to);
 }
-/* idle ping-pong handoff: standby pre-positioned at 0 long before; dissolve centred on boundary */
-async function idleHandoff(){
-  if(state!=='idle'||trans)return;
-  const from=idleCur,to=idleStandby;
-  V[to].currentTime=0; // already there; no seek cost, just in case
-  try{await V[to].play();}catch(e){}
-  await waitFirstFrame(V[to],40);
-  startTransition(to,{dur:0.28,onDone:(f,t)=>{
-    V[f].pause(); V[f].currentTime=0;      // becomes standby, pre-positioned ~4.4s early
-    idleCur=t; idleStandby=f; handoffArmed=true;
-  }});
+function finishHandoff(){
+  if(!handoff)return;
+  const {from,to}=handoff; handoff=null;
+  showLayer(to,1); hideLayer(from);
+  V[from].pause(); V[from].currentTime=0;   // standby pre-positioned at handle start
+  idleCur=to; idleStandby=from;
 }
 async function trigger(name){
-  if(state!=='idle'||trans)return false;
+  if(state!=='idle'||trans||glFade)return false;
+  if(handoff)finishHandoff();
   if(name==='blink')return triggerBlink();
   const v=V[name]; state='toAction'; activeAction=name;
-  if(name==='spout')bubbleCurtain(1); else if(name==='dive')bubbleCurtain(-1);
-  else burst(innerWidth/2,innerHeight/2,60);
+  if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
+  else starlight(0,0.85);
   try{await v.play();}catch(e){}
   await waitFirstFrame(v);
+  await bringUpGL(idleCur);
   startTransition(name,{dur:(name==='roll'?0.55:0.45),dir:name==='spout'?1:name==='dive'?-1:0,
-    align:ALIGN[name],onDone:()=>{
+    align:ALIGN[name],onDone:async()=>{
       state='action';
-      const idle=V[idleCur]; idle.pause(); idle.currentTime=IDLE_ANCHOR_T; // hidden seek, whole action to finish
+      showLayer(name,1);                    // action continues as direct video
+      const idle=V[idleCur]; idle.pause(); idle.currentTime=IDLE_ANCHOR_T; hideLayer(idleCur);
+      await fadeOutGL();                    // GL off during action playback
     }});
   return true;
 }
 async function returnToIdle(){
   const name=activeAction, idle=V[idleCur];
   state='toIdle';
-  if(name==='spout')bubbleCurtain(-1); else if(name==='dive')bubbleCurtain(1);
+  if(name==='spout')starlight(-1,0.6); else if(name==='dive')starlight(1,0.6);
+  else starlight(0,0.5);
   try{await idle.play();}catch(e){}
   await waitFirstFrame(idle);
-  startTransition(idleCur,{dur:0.6,dir:name==='spout'?-1:name==='dive'?1:0,onDone:()=>{
-    const v=V[name]; v.pause(); v.currentTime=0;   // pre-reset while hidden
-    activeAction=null; state='idle'; handoffArmed=true;
+  await bringUpGL(name);
+  startTransition(idleCur,{dur:0.6,dir:name==='spout'?-1:name==='dive'?1:0,onDone:async()=>{
+    showLayer(idleCur,1);
+    const v=V[name]; v.pause(); v.currentTime=0; hideLayer(name);
+    activeAction=null;
+    await fadeOutGL();
+    state='idle';
   }});
 }
 async function triggerBlink(){
   state='blink'; activeAction='blink';
   sonar(innerWidth*0.62,innerHeight*0.5);
-  const v=V.blink; if(Math.abs(v.currentTime-BLINK_SEG.start)>0.05)v.currentTime=BLINK_SEG.start; // normally pre-positioned
-  nxt='blink'; mode=2; blinkPhase='in'; blinkT0=now(); // 同步设置，避免await期间帧循环把null阶段当out清掉
+  sparkle(innerWidth*0.62,innerHeight*0.48,26);
+  const v=V.blink; if(Math.abs(v.currentTime-BLINK_SEG.start)>0.05)v.currentTime=BLINK_SEG.start;
   try{await v.play();}catch(e){}
   await waitFirstFrame(v);
+  await bringUpGL(idleCur);
+  nxt='blink'; mode=2; blinkPhase='in'; blinkT0=now();
   stats.transitions.push({from:cur,to:'blink(mask)',dur:0.35,at:now()});
   return true;
 }
-let blinkPhase=null,blinkT0=0,holdProg=null; // holdProg: 仅供无头截图冻结转场进度
+let blinkPhase=null,blinkT0=0,holdProg=null;
 
-/* ---------- particles (2D overlay, rAF only while alive) ---------- */
-const fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+/* ---------- particles: starlight + quality bubbles (sprites, rAF only while alive) ---------- */
+function makeSprite(size,draw){
+  const c=document.createElement('canvas');c.width=c.height=size;
+  draw(c.getContext('2d'),size);return c;
+}
+function starSprite(rgb){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2;
+    let gr=g.createRadialGradient(c,c,0,c,c,c);
+    gr.addColorStop(0,`rgba(${rgb},0.85)`);gr.addColorStop(0.18,`rgba(${rgb},0.35)`);
+    gr.addColorStop(0.5,`rgba(${rgb},0.08)`);gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.fillRect(0,0,s,s);
+    // 4-point flare
+    for(const rot of [0,Math.PI/2]){
+      g.save();g.translate(c,c);g.rotate(rot);
+      const lg=g.createLinearGradient(-c,0,c,0);
+      lg.addColorStop(0,`rgba(${rgb},0)`);lg.addColorStop(0.5,`rgba(255,255,255,0.75)`);
+      lg.addColorStop(1,`rgba(${rgb},0)`);
+      g.fillStyle=lg;g.beginPath();
+      g.moveTo(-c,0);g.quadraticCurveTo(0,-s*0.022,c,0);g.quadraticCurveTo(0,s*0.022,-c,0);g.fill();
+      g.restore();
+    }
+    gr=g.createRadialGradient(c,c,0,c,c,s*0.09);
+    gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.beginPath();g.arc(c,c,s*0.09,0,7);g.fill();
+  });
+}
+function bubbleSprite(soft){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2,r=s*0.42;
+    // body: faint refraction tint, brighter at lower rim (bounce light)
+    let gr=g.createRadialGradient(c-r*0.3,c-r*0.35,r*0.1,c,c,r);
+    gr.addColorStop(0,'rgba(190,235,255,0.03)');
+    gr.addColorStop(0.75,'rgba(160,220,255,0.05)');
+    gr.addColorStop(0.95,'rgba(200,245,255,0.20)');
+    gr.addColorStop(1,'rgba(220,250,255,0.32)');
+    g.fillStyle=gr;g.beginPath();g.arc(c,c,r,0,7);g.fill();
+    // rim ring with iridescent tint variation
+    g.lineWidth=soft?5:2.2;
+    const rg=g.createLinearGradient(c-r,c-r,c+r,c+r);
+    rg.addColorStop(0,'rgba(255,255,255,0.85)');
+    rg.addColorStop(0.35,'rgba(170,230,255,0.35)');
+    rg.addColorStop(0.65,'rgba(255,215,170,0.30)');
+    rg.addColorStop(1,'rgba(190,240,255,0.70)');
+    g.strokeStyle=rg;g.beginPath();g.arc(c,c,r-g.lineWidth/2,0,7);g.stroke();
+    if(!soft){
+      // specular highlight: soft dot + arc
+      gr=g.createRadialGradient(c-r*0.42,c-r*0.48,0,c-r*0.42,c-r*0.48,r*0.34);
+      gr.addColorStop(0,'rgba(255,255,255,0.95)');gr.addColorStop(1,'rgba(255,255,255,0)');
+      g.fillStyle=gr;g.beginPath();g.arc(c-r*0.42,c-r*0.48,r*0.34,0,7);g.fill();
+      g.strokeStyle='rgba(255,255,255,0.55)';g.lineWidth=2.6;g.lineCap='round';
+      g.beginPath();g.arc(c,c,r*0.78,Math.PI*1.05,Math.PI*1.45);g.stroke();
+      // lower bounce crescent
+      g.strokeStyle='rgba(190,240,255,0.40)';g.lineWidth=2;
+      g.beginPath();g.arc(c,c,r*0.82,Math.PI*0.15,Math.PI*0.55);g.stroke();
+    }
+  });
+}
+const SPR={starGold:starSprite('255,205,120'),starCyan:starSprite('150,230,255'),
+           bubble:bubbleSprite(false),bubbleSoft:bubbleSprite(true)};
 let parts=[],fxRunning=false;
+const fxNow=()=>STILL?1000:now();
+function gauss(){return (Math.random()+Math.random()+Math.random()-1.5)/1.5;}
 function fxLoop(){
-  fctx.clearRect(0,0,fx.width,fx.height);
-  const t=now();
+  fctx.clearRect(0,0,innerWidth,innerHeight);
+  const t=fxNow();
   parts=parts.filter(p=>t-p.t0<p.life);
   for(const p of parts){
-    const k=(t-p.t0)/p.life; if(k<0)continue;
-    if(p.kind==='bubble'){
-      const x=p.x+Math.sin(t*p.wob+p.ph)*14, y=p.y+p.vy*(t-p.t0);
-      const r=p.r*(0.7+0.5*k), a=Math.sin(Math.min(k,1)*Math.PI)*0.95;
-      fctx.beginPath();fctx.arc(x,y,r,0,7);
-      fctx.strokeStyle=`rgba(200,240,255,${a})`;fctx.lineWidth=1.4;fctx.stroke();
-      fctx.fillStyle=`rgba(170,225,255,${a*0.16})`;fctx.fill();
-      fctx.beginPath();fctx.arc(x-r*0.35,y-r*0.35,r*0.28,0,7);
-      fctx.fillStyle=`rgba(255,255,255,${a*0.8})`;fctx.fill();
-    }else if(p.kind==='plankton'){
-      const x=p.x+p.vx*(t-p.t0),y=p.y+p.vy*(t-p.t0)-8*(t-p.t0);
-      const a=(1-k)*0.9;
-      const g=fctx.createRadialGradient(x,y,0,x,y,p.r*3);
-      g.addColorStop(0,`rgba(160,240,255,${a})`);g.addColorStop(1,'rgba(160,240,255,0)');
-      fctx.fillStyle=g;fctx.beginPath();fctx.arc(x,y,p.r*3,0,7);fctx.fill();
+    const k=(t-p.t0)/p.life; if(k<0||k>=1)continue;
+    const env=Math.sin(Math.min(k,1)*Math.PI);
+    if(p.kind==='star'){
+      const age=t-p.t0;
+      const x=p.x+p.vx*age+Math.sin(t*p.wob+p.ph)*6, y=p.y+p.vy*age;
+      const tw=0.55+0.45*Math.sin(t*p.tw+p.ph*3);
+      const s=p.r*2*(0.8+0.35*env);
+      fctx.globalAlpha=Math.min(1,env*tw*p.a);
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='bubble'){
+      const age=t-p.t0;
+      const x=p.x+Math.sin(t*p.wob+p.ph)*10, y=p.y+p.vy*age;
+      const s=p.r*2*(0.85+0.3*k);
+      fctx.globalAlpha=env*p.a;
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
     }else if(p.kind==='ring'){
-      const r=20+k*Math.min(fx.width,fx.height)*0.55,a=(1-k)*0.55;
+      const r=20+k*Math.min(innerWidth,innerHeight)*0.55;
+      fctx.globalAlpha=(1-k)*0.5;
       fctx.beginPath();fctx.arc(p.x,p.y,r,0,7);
-      fctx.strokeStyle=`rgba(170,235,255,${a})`;fctx.lineWidth=2.5*(1-k)+0.5;fctx.stroke();
+      fctx.strokeStyle='rgba(170,235,255,1)';fctx.lineWidth=2.5*(1-k)+0.5;fctx.stroke();
     }
   }
+  fctx.globalAlpha=1;
   if(parts.length){requestAnimationFrame(fxLoop);}
-  else{fxRunning=false;fctx.clearRect(0,0,fx.width,fx.height);}
+  else{fxRunning=false;fctx.clearRect(0,0,innerWidth,innerHeight);}
 }
 function fxKick(){if(!fxRunning){fxRunning=true;requestAnimationFrame(fxLoop);}}
-function bubbleCurtain(dir){ // dir 1 = rising curtain (spout), -1 = sinking (dive)
-  const n=320;
-  for(let i=0;i<n;i++){
-    parts.push({kind:'bubble',t0:now()+Math.random()*0.12,life:1.15+Math.random()*0.6,
-      x:Math.random()*fx.width,
-      y:dir>0?fx.height+30-Math.random()*fx.height*0.35:-30+Math.random()*fx.height*0.35,
-      vy:dir>0?-(fx.height*(0.75+Math.random()*0.55)):(fx.height*(0.75+Math.random()*0.55)),
-      r:4+Math.random()*17,wob:2+Math.random()*4,ph:Math.random()*7});
+/* Dreamy masking: golden-cyan starlight + a few quality bubbles, spread along the
+   whale's body band (not a uniform curtain), staggered so coverage peaks at the switch. */
+function starlight(dir,strength=1){
+  const W=innerWidth,H=innerHeight,t0=fxNow()-(STILL?0.5:0);
+  const nStar=Math.round(140*strength), nBub=Math.round(46*strength);
+  for(let i=0;i<nStar;i++){
+    const depth=Math.random();                 // 0 far .. 1 near
+    parts.push({kind:'star',spr:Math.random()<0.45?SPR.starGold:SPR.starCyan,
+      t0:t0+Math.random()*0.35,life:1.1+Math.random()*0.9,
+      x:W*0.5+gauss()*W*0.40, y:H*0.48+gauss()*H*0.24,
+      vx:gauss()*14, vy:dir===0?gauss()*12:dir*-(26+Math.random()*46)*(0.5+depth),
+      r:7+depth*20+Math.random()*6, a:0.5+depth*0.55,
+      tw:2.2+Math.random()*3.4, wob:0.7+Math.random()*1.2, ph:Math.random()*7});
+  }
+  for(let i=0;i<nBub;i++){
+    const depth=Math.random();
+    const big=depth>0.82;
+    parts.push({kind:'bubble',spr:big?SPR.bubbleSoft:SPR.bubble,
+      t0:t0+Math.random()*0.3,life:1.2+Math.random()*0.7,
+      x:W*0.5+gauss()*W*0.38, y:H*0.5+gauss()*H*0.26+(dir>0?H*0.10:dir<0?-H*0.10:0),
+      vy:dir===0?-(18+Math.random()*26):dir*-(H*(0.16+Math.random()*0.20))*(0.6+depth*0.7),
+      r:big?22+Math.random()*18:4+depth*11, a:big?0.42:0.65+depth*0.35,
+      wob:1.2+Math.random()*2.2, ph:Math.random()*7});
   }
   fxKick();
 }
-function burst(x,y,n){for(let i=0;i<n;i++){const a=Math.random()*7,s=30+Math.random()*130;
-  parts.push({kind:'plankton',t0:now(),life:1.2+Math.random(),x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:1.5+Math.random()*2.5});}fxKick();}
-function sonar(x,y){for(let i=0;i<3;i++)parts.push({kind:'ring',t0:now()+i*0.22,life:1.6,x,y});fxKick();}
-function plankton(x,y){for(let i=0;i<3;i++)parts.push({kind:'plankton',t0:now(),life:1.4+Math.random(),
-  x:x+(Math.random()-0.5)*30,y:y+(Math.random()-0.5)*30,vx:(Math.random()-0.5)*24,vy:(Math.random()-0.5)*24,
-  r:1.2+Math.random()*2.2});fxKick();}
+function sparkle(x,y,n){
+  const t0=fxNow()-(STILL?0.5:0);
+  for(let i=0;i<n;i++){
+    const a=Math.random()*7,s=16+Math.random()*70;
+    parts.push({kind:'star',spr:Math.random()<0.5?SPR.starGold:SPR.starCyan,
+      t0:t0+Math.random()*0.18,life:0.9+Math.random()*0.8,x,y,
+      vx:Math.cos(a)*s,vy:Math.sin(a)*s-14,r:4+Math.random()*10,a:0.5+Math.random()*0.5,
+      tw:2.5+Math.random()*3,wob:1,ph:Math.random()*7});
+  }
+  fxKick();
+}
+function sonar(x,y){const t0=fxNow()-(STILL?0.5:0);
+  for(let i=0;i<3;i++)parts.push({kind:'ring',t0:t0+i*0.22,life:1.6,x,y});fxKick();}
+function plankton(x,y){
+  const t0=fxNow();
+  for(let i=0;i<2;i++)parts.push({kind:'star',spr:Math.random()<0.4?SPR.starGold:SPR.starCyan,
+    t0,life:1.2+Math.random()*0.8,
+    x:x+(Math.random()-0.5)*34,y:y+(Math.random()-0.5)*34,
+    vx:(Math.random()-0.5)*20,vy:-8-Math.random()*16,
+    r:3.5+Math.random()*6,a:0.45+Math.random()*0.4,tw:2.5+Math.random()*3,wob:1,ph:Math.random()*7});
+  fxKick();
+}
 
 /* ---------- gestures ---------- */
 let pDown=null,lastTap=0,tapTimer=null;
@@ -277,7 +412,7 @@ addEventListener('pointerup',e=>{
   if(Math.hypot(dx,dy)<14&&dt<0.35){
     const t=now();
     if(t-lastTap<0.32){clearTimeout(tapTimer);lastTap=0;trigger('roll');}
-    else{lastTap=t;burst(e.clientX,e.clientY,26);
+    else{lastTap=t;sparkle(e.clientX,e.clientY,18);
       tapTimer=setTimeout(()=>{trigger('blink');},300);}
   }
 });
@@ -291,41 +426,53 @@ function frame(){
     if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
   stats.maxDecoders=Math.max(stats.maxDecoders,decodersPlaying());
 
-  // idle handoff trigger: standby starts 0.18s before boundary, dissolve 0.36s centred on it
-  if(state==='idle'&&!trans&&handoffArmed){
+  // idle handoff (direct-video mode): standby frames identical during handle overlap
+  if(state==='idle'&&!trans&&!handoff&&!glVisible){
     const v=V[idleCur];
-    if(v.duration&&v.currentTime>=v.duration-0.14){handoffArmed=false;idleHandoff();}
+    if(v.currentTime>=IDLE_HANDOFF_T){
+      const to=idleStandby;
+      V[to].currentTime=0; V[to].play().catch(()=>{});
+      showLayer(to,0);
+      handoff={from:idleCur,to,t0:now()};
+    }
+  }
+  if(handoff){
+    const k=Math.min((now()-handoff.t0)/0.45,1);
+    V[handoff.to].style.opacity=k; V[handoff.from].style.opacity=1-k;
+    if(k>=1)finishHandoff();
   }
   // action end -> return
   if(state==='action'&&activeAction){
     const v=V[activeAction];
     if(v.duration&&v.currentTime>=v.duration-0.55)returnToIdle();
   }
-  // blink mask envelope + head-drift follow
-  let maskProg=0;
+  // blink mask envelope + idle swap inside GL via handle overlap
   if(state==='blink'){
-    // 待机在眨眼期间播到结尾时硬切换到备用路（无缝循环首尾相邻帧，硬切即连续），避免底层冻结
     const iv=V[idleCur];
-    if(iv.duration&&iv.currentTime>=iv.duration-0.05&&!iv.paused){
-      const old=idleCur;idleCur=idleStandby;idleStandby=old;cur=idleCur;
-      V[idleCur].currentTime=0;V[idleCur].play().catch(()=>{});
-      V[old].pause();V[old].currentTime=0;
+    if(!blinkSwap&&iv.currentTime>=IDLE_HANDOFF_T&&!iv.paused){
+      V[idleStandby].currentTime=0;V[idleStandby].play().catch(()=>{});
+      blinkSwap={to:idleStandby,t0:now()};
+    }
+    if(blinkSwap&&now()-blinkSwap.t0>=0.12){
+      const old=idleCur;idleCur=blinkSwap.to;idleStandby=old;cur=idleCur;
+      V[old].pause();V[old].currentTime=0;blinkSwap=null;
     }
     const v=V.blink,el=now()-blinkT0,seg=BLINK_SEG.end-BLINK_SEG.start;
+    let maskProg=0;
     if(blinkPhase==='in'){maskProg=Math.min(el/0.35,1);if(el>=0.35)blinkPhase='hold';}
     else if(blinkPhase==='hold'){maskProg=1;if(v.currentTime>=BLINK_SEG.end-0.4){blinkPhase='out';blinkT0=now();}}
     else if(blinkPhase==='out'){maskProg=Math.max(1-(now()-blinkT0)/0.4,0);
-      if(maskProg<=0){v.pause();v.currentTime=BLINK_SEG.start; // 预置到片段起点，下次触发零seek
-        nxt=null;mode=0;activeAction=null;state='idle';}}
+      if(maskProg<=0){v.pause();v.currentTime=BLINK_SEG.start;
+        nxt=null;mode=0;activeAction=null;blinkPhase=null;
+        showLayer(idleCur,1);
+        fadeOutGL().then(()=>{state='idle';});}}
     if(holdProg!=null){maskProg=1;if(!v.paused){v.pause();V[idleCur].pause();}}
     const drift=Math.min(Math.max((v.currentTime-BLINK_SEG.start)/seg,0),1);
-    // eye/head centre in uv (y up), drifting right+down as in clip; align transform maps blink onto idle framing
     gl.uniform2f(U.uMaskC,0.60+0.03*drift,0.52-0.03*drift);
     gl.uniform2f(U.uMaskR,0.30,0.34);
     const a=ALIGN.blink;gl.uniform3f(U.uAlign,a.scale,a.dx,a.dy);
     progT=maskProg;
   }
-  if(state==='idle'&&!trans&&mode===2){mode=0;nxt=null;} // 眨眼残留状态自愈
   // transition progress + align easing to identity
   if(trans){
     if(holdProg!=null&&!trans.held){trans.held=true;V[trans.from].pause();V[trans.to].pause();}
@@ -337,17 +484,20 @@ function frame(){
       gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
     }else gl.uniform3f(U.uAlign,1,0,0);
     if(k>=1&&holdProg==null)finishTransition();
-  }else if(state!=='blink'){progT=0;gl.uniform3f(U.uAlign,1,0,0);}
+  }else if(state!=='blink'){progT=0;if(glVisible)gl.uniform3f(U.uAlign,1,0,0);}
 
-  gl.uniform1f(U.uProg,progT);gl.uniform1f(U.uTime,now());
-  gl.uniform1f(U.uMode,mode);gl.uniform1f(U.uDirY,dirY);
-  upload(cur,0);
-  if(nxt)upload(nxt,1); else upload(cur,1);
-  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  // GL fade in/out over identical frame underneath
+  if(glFade){
+    const k=Math.min((now()-glFade.t0)/0.13,1);
+    canvas.style.opacity=glFade.from+(glFade.to-glFade.from)*k;
+    if(k>=1){const r=glFade.res;glFade=null;r();}
+  }
+  // draw GL only while visible (transitions / blink); idle & action are direct video
+  if(glVisible)drawGL();
 
   if(DEBUG){
     const hud=document.getElementById('hud');hud.style.display='block';
-    hud.textContent=`state=${state} cur=${cur} nxt=${nxt} mode=${mode} prog=${progT.toFixed(2)}\n`+
+    hud.textContent=`state=${state} cur=${cur} nxt=${nxt} gl=${glVisible} prog=${progT.toFixed(2)}\n`+
       `decoders=${decodersPlaying()} maxDec=${stats.maxDecoders} fps=${fpsEMA.toFixed(1)} uploads=${uploads}\n`+
       Object.entries(V).map(([n,v])=>`${n}:${v.paused?'⏸':'▶'}${v.currentTime.toFixed(2)}`).join(' ');
   }
@@ -355,6 +505,8 @@ function frame(){
 
 /* ---------- boot: sequential warm-up, one decoder at a time ---------- */
 (async()=>{
+  V.idleA.currentTime=IDLE_T0;
+  showLayer('idleA',1);
   try{await V.idleA.play();}catch(e){}
   requestAnimationFrame(frame);
   for(const name of ['idleB','spout','dive','roll','blink']){
@@ -364,10 +516,12 @@ function frame(){
   }
   window.__ready=true;
   const auto=params.get('auto');
-  if(auto)setTimeout(()=>trigger(auto),parseInt(params.get('delay')||'800'));
+  if(auto)setTimeout(async()=>{await trigger(auto);
+    if(params.has('hold'))holdProg=parseFloat(params.get('hold'));},
+    parseInt(params.get('delay')||'800'));
 })();
 
-window.__rescue={trigger,state:()=>({state,cur,nxt,mode,progT,decoders:decodersPlaying(),
+window.__rescue={trigger,starlight,state:()=>({state,cur,nxt,mode,progT,glVisible,decoders:decodersPlaying(),
   times:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,+v.currentTime.toFixed(2)]))}),
   stats:()=>({maxDecoders:stats.maxDecoders,uploads,fps:+fpsEMA.toFixed(1),
     transitions:stats.transitions,
