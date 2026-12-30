@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<title>鲸落星海 · 蓝鲸混合架构预览</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#02101f}canvas{display:block}
+#hud{position:fixed;left:14px;bottom:12px;color:#bfe3ff;font:13px/1.5 system-ui;opacity:.75;pointer-events:none}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<div id="hud"></div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+
+// Preview build: only the optimized blue whale ships (76k tris / 4.1MB).
+const CFG = { url:'./blue-optimized.glb', idle:'swim_cruise', acts:['surface_breath','fluke_dive','idle_drift'], rotY:Math.PI, label:'蓝鲸混合架构预览 · 76k tris / 4.1MB · 3D blue whale by AnimalAnimator.com' };
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x06283f, 0.016);
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 200);
+camera.position.set(0, 0.6, 17);
+
+// --- deep-sea gradient backdrop ---
+const bg = new THREE.Mesh(
+  new THREE.SphereGeometry(90, 32, 16),
+  new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite:false, fog:false,
+    vertexShader:'varying vec3 vP; void main(){vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader:`varying vec3 vP;
+      void main(){ float h = normalize(vP).y*0.5+0.5;
+        vec3 deep=vec3(0.004,0.03,0.07), mid=vec3(0.02,0.16,0.27), top=vec3(0.10,0.42,0.55);
+        vec3 c = mix(deep, mid, smoothstep(0.0,0.55,h));
+        c = mix(c, top, smoothstep(0.55,1.0,h));
+        gl_FragColor = vec4(c,1.0); }`}));
+scene.add(bg);
+
+// --- god-ray shafts (additive slanted planes) ---
+const rayMat = new THREE.ShaderMaterial({ transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide, fog:false,
+  uniforms:{ uT:{value:0} },
+  vertexShader:'varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:`varying vec2 vUv; uniform float uT;
+    void main(){ float x = smoothstep(0.0,0.35,vUv.x)*smoothstep(1.0,0.65,vUv.x);
+      float y = smoothstep(0.0,0.25,vUv.y)*smoothstep(1.0,0.45,vUv.y);
+      float flicker = 0.75 + 0.25*sin(uT*0.35 + vUv.x*9.0);
+      gl_FragColor = vec4(vec3(0.35,0.65,0.8), x*y*0.16*flicker); }`});
+for (let i=0;i<7;i++){
+  const ray = new THREE.Mesh(new THREE.PlaneGeometry(2.2+Math.random()*3.2, 34), rayMat);
+  ray.position.set(-13+i*4.3+(Math.random()-0.5)*2, 7, -9-Math.random()*6);
+  ray.rotation.z = 0.32;
+  scene.add(ray);
+}
+
+// --- marine snow ---
+const SNOW=900, snowPos=new Float32Array(SNOW*3);
+for(let i=0;i<SNOW;i++){ snowPos[i*3]=(Math.random()-0.5)*44; snowPos[i*3+1]=(Math.random()-0.5)*20; snowPos[i*3+2]=-12+Math.random()*16; }
+const snowGeo=new THREE.BufferGeometry();
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos,3));
+const snow=new THREE.Points(snowGeo, new THREE.PointsMaterial({color:0xcfeaff,size:0.055,transparent:true,opacity:0.65,depthWrite:false}));
+scene.add(snow);
+
+// --- lights ---
+scene.add(new THREE.HemisphereLight(0x9fd4e8, 0x04182a, 0.85));
+const sun=new THREE.DirectionalLight(0xd8f2ff, 2.4); sun.position.set(4,12,6); scene.add(sun);
+const rim=new THREE.DirectionalLight(0x3f9fd8, 1.1); rim.position.set(-8,2,-7); scene.add(rim);
+const fill=new THREE.PointLight(0x2a7fb8, 60, 60); fill.position.set(0,-4,10); scene.add(fill);
+
+// --- whale ---
+const holder=new THREE.Group(); scene.add(holder);      // pointer-follow transform
+const orient=new THREE.Group(); holder.add(orient);     // model axis fix
+let mixer=null, actions={}, current=null, actIdx=0;
+const clock=new THREE.Clock();
+
+new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(CFG.url, gltf=>{
+  const model=gltf.scene;
+  const box=new THREE.Box3().setFromObject(model);
+  const size=box.getSize(new THREE.Vector3()), center=box.getCenter(new THREE.Vector3());
+  const len=Math.max(size.x,size.y,size.z);
+  const s=11.5/len;
+  model.scale.setScalar(s);
+  model.position.set(-center.x*s,-center.y*s,-center.z*s);
+  orient.add(model);
+  orient.rotation.y=CFG.rotY;
+  mixer=new THREE.AnimationMixer(model);
+  for(const clip of gltf.animations) actions[clip.name]=mixer.clipAction(clip);
+  current=actions[CFG.idle]; current.play();
+  document.getElementById('hud').textContent=CFG.label+' · 点击切换动作 · 移动指针鲸鱼跟随';
+  window.__clips=gltf.animations.map(c=>c.name);
+  window.__ready=true;
+}, undefined, e=>{ window.__error=String(e); });
+
+window.__trigger=()=>{
+  if(!mixer) return;
+  const next=actions[CFG.acts[actIdx++ % CFG.acts.length]];
+  next.reset().setLoop(THREE.LoopRepeat).fadeIn(0.6).play();
+  current.fadeOut(0.6); current=next;
+  window.__currentClip=CFG.acts[(actIdx-1)%CFG.acts.length];
+};
+addEventListener('pointerdown', ()=>window.__trigger());
+
+let tx=0, ty=0;
+addEventListener('pointermove', e=>{ tx=(e.clientX/innerWidth-0.5)*2; ty=(e.clientY/innerHeight-0.5)*2; });
+window.__setPointer=(x,y)=>{tx=x;ty=y;};
+window.__setCam=(x,y,z)=>{camera.position.set(x,y,z);};
+
+function tick(){
+  requestAnimationFrame(tick);
+  const dt=Math.min(clock.getDelta(),0.05), t=clock.elapsedTime;
+  if(mixer) mixer.update(dt);
+  rayMat.uniforms.uT.value=t;
+  const p=snowGeo.attributes.position;
+  for(let i=0;i<SNOW;i++){ p.array[i*3+1]-=dt*0.14; p.array[i*3]+=Math.sin(t*0.4+i)*dt*0.03;
+    if(p.array[i*3+1]<-10) p.array[i*3+1]=10; }
+  p.needsUpdate=true;
+  // gentle follow: yaw/pitch toward pointer + slow bob
+  holder.rotation.y += ((tx*0.38)-holder.rotation.y)*Math.min(1,dt*1.6);
+  holder.rotation.z += ((-ty*0.16)-holder.rotation.z)*Math.min(1,dt*1.6);
+  holder.position.x += ((tx*1.6)-holder.position.x)*Math.min(1,dt*1.2);
+  holder.position.y = Math.sin(t*0.45)*0.22 - ty*0.7;
+  camera.lookAt(0,0,0);
+  renderer.render(scene,camera);
+}
+tick();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script></body></html>

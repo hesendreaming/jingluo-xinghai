@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>鲸落星海 · 纯视频救援原型</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  #gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #fx{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+  video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:0;top:0}
+  #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<div id="hud"></div>
+<script>
+'use strict';
+/* 纯视频救援原型：无缝待机(中切溶解) + 双缓冲乒乓 + WebGL水波溶解转场 + 气泡遮罩
+   解码纪律：常态1路解码；转场瞬间2路(0.35-0.6s)；动作期间待机暂停并隐藏seek；
+   例外：眨眼局部蒙版需要待机继续播放，2.8s双路解码（已标注风险）。 */
+const CLIPS = {
+  idleA:'assets/video/whale_idle_seamless.mp4',
+  idleB:'assets/video/whale_idle_seamless.mp4',
+  blink:'assets/video/whale_blink_web.mp4',
+  spout:'assets/video/whale_spout_web.mp4',
+  dive :'assets/video/whale_dive_web.mp4',
+  roll :'assets/video/whale_roll_web.mp4'
+};
+/* 各动作首帧相对待机锚点的构图对齐（离线拟合，scale>1为放大，dx/dy为画面比例）
+   转场时从拟合值缓动回恒等，掩盖构图跳变；数值由离线分析填入 */
+const ALIGN = {  // 离线边缘拟合结果；dy已换算为uv(y向上)符号。MAE: blink22.6→9.8 spout11.1→4.6 dive18.8→5.6 roll20.7→6.6
+  blink:{scale:1.255, dx:+0.129, dy: 0.000},
+  spout:{scale:0.995, dx:-0.010, dy:-0.022},
+  dive :{scale:0.995, dx:+0.029, dy:+0.056},
+  roll :{scale:1.020, dx:+0.105, dy: 0.000}
+};
+const BLINK_SEG = {start:0.8, end:3.6};      // 只用含眨眼的2.8s片段，缩短双解码
+const IDLE_ANCHOR_T = 2.4;                    // 无缝待机溶解中点≈锚点姿态，动作返回时预置于此
+const params = new URLSearchParams(location.search);
+const DEBUG = params.has('debug');
+
+/* ---------- video elements ---------- */
+const V = {};
+for (const [name,src] of Object.entries(CLIPS)){
+  const v=document.createElement('video');
+  v.src=src; v.muted=true; v.playsInline=true; v.preload='auto';
+  v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
+  document.body.appendChild(v); V[name]=v;
+}
+
+/* ---------- WebGL ---------- */
+const canvas=document.getElementById('gl');
+const glOpts={antialias:false,alpha:false,preserveDrawingBuffer:params.has('shot')};
+const gl=canvas.getContext('webgl2',glOpts)||canvas.getContext('webgl',glOpts);
+const IS_GL2=typeof WebGL2RenderingContext!=='undefined'&&gl instanceof WebGL2RenderingContext;
+const VS=`attribute vec2 p;varying vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}`;
+const FS=`
+precision highp float;varying vec2 uv;
+uniform sampler2D texA,texB;
+uniform float uProg,uTime,uMode,uDirY;
+uniform vec3 uAlign;            // scale,dx,dy applied to B
+uniform vec2 uCoverS,uCoverO;   // cover-fit transform
+uniform vec2 uMaskC,uMaskR;     // blink ellipse center/radii (uv space, y up)
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=0.5,s=0.;for(int i=0;i<3;i++){s+=a*noise(p);p*=2.03;a*=0.5;}return s;}
+vec2 cover(vec2 u){return u*uCoverS+uCoverO;}
+vec2 alignB(vec2 u){return (u-0.5)/uAlign.x+0.5-vec2(uAlign.y,uAlign.z);}
+void main(){
+  vec2 u=cover(uv);
+  float n=fbm(vec2(uv.x*11.0,uv.y*6.0)+vec2(uTime*0.03,-uTime*0.05));
+  float caustic=pow(1.0-abs(2.0*n-1.0),3.0);
+  float amp=sin(clamp(uProg,0.,1.)*3.14159);
+  vec2 distort=vec2(noise(uv*9.0+uTime*0.2)-0.5,noise(uv*9.0+7.3-uTime*0.15)-0.5)*0.022*amp;
+  vec3 colA=texture2D(texA,u+distort).rgb;
+  vec3 colB=texture2D(texB,cover(alignB(uv))-distort).rgb;
+  float alpha;
+  if(uMode<0.5){ alpha=0.0; }
+  else if(uMode<1.5){ // 水波溶解：噪声阈值 + 方向扫掠
+    float field=n*0.75+(uv.y-0.5)*uDirY*0.45+0.125;
+    float th=uProg*1.25-0.125;
+    alpha=smoothstep(th-0.14,th+0.14,field);
+  } else {            // 眨眼局部椭圆羽化蒙版
+    vec2 d=(uv-uMaskC)/uMaskR;
+    alpha=(1.0-smoothstep(0.55,1.0,length(d)))*uProg;
+  }
+  vec3 col=mix(colA,colB,alpha);
+  float band=alpha*(1.0-alpha)*4.0;
+  col+=band*caustic*vec3(0.02,0.09,0.13)*amp;   // 转场边缘焦散辉光
+  gl_FragColor=vec4(col,1.0);
+}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);gl.useProgram(prog);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const locP=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(locP);
+gl.vertexAttribPointer(locP,2,gl.FLOAT,false,0,0);
+const U={};['texA','texB','uProg','uTime','uMode','uDirY','uAlign','uCoverS','uCoverO','uMaskC','uMaskR']
+  .forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+gl.uniform1i(U.texA,0);gl.uniform1i(U.texB,1);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+
+const TEX={},lastUpload={};
+for(const name of Object.keys(CLIPS)){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  const wrap=IS_GL2?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE; // WebGL1下NPOT纹理只能CLAMP，否则纹理不完整变黑
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([3,38,63,255]));
+  TEX[name]=t;lastUpload[name]=-1;
+}
+let uploads=0;
+function upload(name,unit){
+  const v=V[name];gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,TEX[name]);
+  if(v.readyState>=2 && v.currentTime!==lastUpload[name]){
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
+    lastUpload[name]=v.currentTime;uploads++;
+  }
+}
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,1.5);
+  let w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+  const cap=1920; if(w>cap){h=Math.round(h*cap/w);w=cap;}
+  canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);
+  const va=1680/720,ca=w/h;let sx=1,sy=1,ox=0,oy=0;
+  if(ca>va){sy=va/ca;oy=(1-sy)/2;}else{sx=ca/va;ox=(1-sx)/2;}
+  gl.uniform2f(U.uCoverS,sx,sy);gl.uniform2f(U.uCoverO,ox,oy);
+  const fx=document.getElementById('fx');fx.width=innerWidth;fx.height=innerHeight;
+}
+addEventListener('resize',resize);resize();
+
+/* ---------- state machine ---------- */
+let cur='idleA', nxt=null, mode=0, progT=0, dirY=0;
+let state='idle';               // idle | toAction | action | toIdle | blink
+let trans=null;                 // {from,to,t0,dur,onDone,alignFrom}
+let activeAction=null, idleCur='idleA', idleStandby='idleB', handoffArmed=true;
+const stats={transitions:[],frameTimes:[],maxDecoders:0};
+const now=()=>performance.now()/1000;
+function decodersPlaying(){return Object.values(V).filter(v=>!v.paused&&!v.ended).length;}
+function waitFirstFrame(v,timeout=180){
+  return new Promise(res=>{
+    let done=false;const fin=()=>{if(!done){done=true;res();}};
+    if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(()=>fin());
+    else v.addEventListener('playing',fin,{once:true});
+    setTimeout(fin,timeout);
+  });
+}
+async function startTransition(to,{dur=0.5,dir=0,align=null,onDone=null}={}){
+  const from=cur; nxt=to; mode=1; dirY=dir; progT=0;
+  trans={from,to,t0:now(),dur,onDone,alignFrom:align};
+  stats.transitions.push({from,to,dur,at:now()});
+}
+function finishTransition(){
+  const {from,to,onDone}=trans; trans=null; cur=to; nxt=null; mode=0; progT=0;
+  if(onDone)onDone(from,to);
+}
+/* idle ping-pong handoff: standby pre-positioned at 0 long before; dissolve centred on boundary */
+async function idleHandoff(){
+  if(state!=='idle'||trans)return;
+  const from=idleCur,to=idleStandby;
+  V[to].currentTime=0; // already there; no seek cost, just in case
+  try{await V[to].play();}catch(e){}
+  await waitFirstFrame(V[to],40);
+  startTransition(to,{dur:0.28,onDone:(f,t)=>{
+    V[f].pause(); V[f].currentTime=0;      // becomes standby, pre-positioned ~4.4s early
+    idleCur=t; idleStandby=f; handoffArmed=true;
+  }});
+}
+async function trigger(name){
+  if(state!=='idle'||trans)return false;
+  if(name==='blink')return triggerBlink();
+  const v=V[name]; state='toAction'; activeAction=name;
+  if(name==='spout')bubbleCurtain(1); else if(name==='dive')bubbleCurtain(-1);
+  else burst(innerWidth/2,innerHeight/2,60);
+  try{await v.play();}catch(e){}
+  await waitFirstFrame(v);
+  startTransition(name,{dur:(name==='roll'?0.55:0.45),dir:name==='spout'?1:name==='dive'?-1:0,
+    align:ALIGN[name],onDone:()=>{
+      state='action';
+      const idle=V[idleCur]; idle.pause(); idle.currentTime=IDLE_ANCHOR_T; // hidden seek, whole action to finish
+    }});
+  return true;
+}
+async function returnToIdle(){
+  const name=activeAction, idle=V[idleCur];
+  state='toIdle';
+  if(name==='spout')bubbleCurtain(-1); else if(name==='dive')bubbleCurtain(1);
+  try{await idle.play();}catch(e){}
+  await waitFirstFrame(idle);
+  startTransition(idleCur,{dur:0.6,dir:name==='spout'?-1:name==='dive'?1:0,onDone:()=>{
+    const v=V[name]; v.pause(); v.currentTime=0;   // pre-reset while hidden
+    activeAction=null; state='idle'; handoffArmed=true;
+  }});
+}
+async function triggerBlink(){
+  state='blink'; activeAction='blink';
+  sonar(innerWidth*0.62,innerHeight*0.5);
+  const v=V.blink; if(Math.abs(v.currentTime-BLINK_SEG.start)>0.05)v.currentTime=BLINK_SEG.start; // normally pre-positioned
+  nxt='blink'; mode=2; blinkPhase='in'; blinkT0=now(); // 同步设置，避免await期间帧循环把null阶段当out清掉
+  try{await v.play();}catch(e){}
+  await waitFirstFrame(v);
+  stats.transitions.push({from:cur,to:'blink(mask)',dur:0.35,at:now()});
+  return true;
+}
+let blinkPhase=null,blinkT0=0,holdProg=null; // holdProg: 仅供无头截图冻结转场进度
+
+/* ---------- particles (2D overlay, rAF only while alive) ---------- */
+const fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+let parts=[],fxRunning=false;
+function fxLoop(){
+  fctx.clearRect(0,0,fx.width,fx.height);
+  const t=now();
+  parts=parts.filter(p=>t-p.t0<p.life);
+  for(const p of parts){
+    const k=(t-p.t0)/p.life; if(k<0)continue;
+    if(p.kind==='bubble'){
+      const x=p.x+Math.sin(t*p.wob+p.ph)*14, y=p.y+p.vy*(t-p.t0);
+      const r=p.r*(0.7+0.5*k), a=Math.sin(Math.min(k,1)*Math.PI)*0.95;
+      fctx.beginPath();fctx.arc(x,y,r,0,7);
+      fctx.strokeStyle=`rgba(200,240,255,${a})`;fctx.lineWidth=1.4;fctx.stroke();
+      fctx.fillStyle=`rgba(170,225,255,${a*0.16})`;fctx.fill();
+      fctx.beginPath();fctx.arc(x-r*0.35,y-r*0.35,r*0.28,0,7);
+      fctx.fillStyle=`rgba(255,255,255,${a*0.8})`;fctx.fill();
+    }else if(p.kind==='plankton'){
+      const x=p.x+p.vx*(t-p.t0),y=p.y+p.vy*(t-p.t0)-8*(t-p.t0);
+      const a=(1-k)*0.9;
+      const g=fctx.createRadialGradient(x,y,0,x,y,p.r*3);
+      g.addColorStop(0,`rgba(160,240,255,${a})`);g.addColorStop(1,'rgba(160,240,255,0)');
+      fctx.fillStyle=g;fctx.beginPath();fctx.arc(x,y,p.r*3,0,7);fctx.fill();
+    }else if(p.kind==='ring'){
+      const r=20+k*Math.min(fx.width,fx.height)*0.55,a=(1-k)*0.55;
+      fctx.beginPath();fctx.arc(p.x,p.y,r,0,7);
+      fctx.strokeStyle=`rgba(170,235,255,${a})`;fctx.lineWidth=2.5*(1-k)+0.5;fctx.stroke();
+    }
+  }
+  if(parts.length){requestAnimationFrame(fxLoop);}
+  else{fxRunning=false;fctx.clearRect(0,0,fx.width,fx.height);}
+}
+function fxKick(){if(!fxRunning){fxRunning=true;requestAnimationFrame(fxLoop);}}
+function bubbleCurtain(dir){ // dir 1 = rising curtain (spout), -1 = sinking (dive)
+  const n=320;
+  for(let i=0;i<n;i++){
+    parts.push({kind:'bubble',t0:now()+Math.random()*0.12,life:1.15+Math.random()*0.6,
+      x:Math.random()*fx.width,
+      y:dir>0?fx.height+30-Math.random()*fx.height*0.35:-30+Math.random()*fx.height*0.35,
+      vy:dir>0?-(fx.height*(0.75+Math.random()*0.55)):(fx.height*(0.75+Math.random()*0.55)),
+      r:4+Math.random()*17,wob:2+Math.random()*4,ph:Math.random()*7});
+  }
+  fxKick();
+}
+function burst(x,y,n){for(let i=0;i<n;i++){const a=Math.random()*7,s=30+Math.random()*130;
+  parts.push({kind:'plankton',t0:now(),life:1.2+Math.random(),x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:1.5+Math.random()*2.5});}fxKick();}
+function sonar(x,y){for(let i=0;i<3;i++)parts.push({kind:'ring',t0:now()+i*0.22,life:1.6,x,y});fxKick();}
+function plankton(x,y){for(let i=0;i<3;i++)parts.push({kind:'plankton',t0:now(),life:1.4+Math.random(),
+  x:x+(Math.random()-0.5)*30,y:y+(Math.random()-0.5)*30,vx:(Math.random()-0.5)*24,vy:(Math.random()-0.5)*24,
+  r:1.2+Math.random()*2.2});fxKick();}
+
+/* ---------- gestures ---------- */
+let pDown=null,lastTap=0,tapTimer=null;
+addEventListener('pointerdown',e=>{pDown={x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
+addEventListener('pointermove',e=>{if(pDown)plankton(e.clientX,e.clientY);});
+addEventListener('pointerup',e=>{
+  if(!pDown)return;
+  const dx=e.clientX-pDown.x,dy=e.clientY-pDown.y,dt=now()-pDown.t;pDown=null;
+  if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&dt<0.6){
+    trigger(dy<0?'spout':'dive');return;
+  }
+  if(Math.hypot(dx,dy)<14&&dt<0.35){
+    const t=now();
+    if(t-lastTap<0.32){clearTimeout(tapTimer);lastTap=0;trigger('roll');}
+    else{lastTap=t;burst(e.clientX,e.clientY,26);
+      tapTimer=setTimeout(()=>{trigger('blink');},300);}
+  }
+});
+
+/* ---------- main loop ---------- */
+let lastT=performance.now(),fpsEMA=60;
+function frame(){
+  requestAnimationFrame(frame);
+  const tms=performance.now(),dt=tms-lastT;lastT=tms;
+  if(dt>0){fpsEMA=fpsEMA*0.95+(1000/Math.min(dt,250))*0.05;
+    if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
+  stats.maxDecoders=Math.max(stats.maxDecoders,decodersPlaying());
+
+  // idle handoff trigger: standby starts 0.18s before boundary, dissolve 0.36s centred on it
+  if(state==='idle'&&!trans&&handoffArmed){
+    const v=V[idleCur];
+    if(v.duration&&v.currentTime>=v.duration-0.14){handoffArmed=false;idleHandoff();}
+  }
+  // action end -> return
+  if(state==='action'&&activeAction){
+    const v=V[activeAction];
+    if(v.duration&&v.currentTime>=v.duration-0.55)returnToIdle();
+  }
+  // blink mask envelope + head-drift follow
+  let maskProg=0;
+  if(state==='blink'){
+    // 待机在眨眼期间播到结尾时硬切换到备用路（无缝循环首尾相邻帧，硬切即连续），避免底层冻结
+    const iv=V[idleCur];
+    if(iv.duration&&iv.currentTime>=iv.duration-0.05&&!iv.paused){
+      const old=idleCur;idleCur=idleStandby;idleStandby=old;cur=idleCur;
+      V[idleCur].currentTime=0;V[idleCur].play().catch(()=>{});
+      V[old].pause();V[old].currentTime=0;
+    }
+    const v=V.blink,el=now()-blinkT0,seg=BLINK_SEG.end-BLINK_SEG.start;
+    if(blinkPhase==='in'){maskProg=Math.min(el/0.35,1);if(el>=0.35)blinkPhase='hold';}
+    else if(blinkPhase==='hold'){maskProg=1;if(v.currentTime>=BLINK_SEG.end-0.4){blinkPhase='out';blinkT0=now();}}
+    else if(blinkPhase==='out'){maskProg=Math.max(1-(now()-blinkT0)/0.4,0);
+      if(maskProg<=0){v.pause();v.currentTime=BLINK_SEG.start; // 预置到片段起点，下次触发零seek
+        nxt=null;mode=0;activeAction=null;state='idle';}}
+    if(holdProg!=null){maskProg=1;if(!v.paused){v.pause();V[idleCur].pause();}}
+    const drift=Math.min(Math.max((v.currentTime-BLINK_SEG.start)/seg,0),1);
+    // eye/head centre in uv (y up), drifting right+down as in clip; align transform maps blink onto idle framing
+    gl.uniform2f(U.uMaskC,0.60+0.03*drift,0.52-0.03*drift);
+    gl.uniform2f(U.uMaskR,0.30,0.34);
+    const a=ALIGN.blink;gl.uniform3f(U.uAlign,a.scale,a.dx,a.dy);
+    progT=maskProg;
+  }
+  if(state==='idle'&&!trans&&mode===2){mode=0;nxt=null;} // 眨眼残留状态自愈
+  // transition progress + align easing to identity
+  if(trans){
+    if(holdProg!=null&&!trans.held){trans.held=true;V[trans.from].pause();V[trans.to].pause();}
+    const k=holdProg!=null?holdProg:Math.min((now()-trans.t0)/trans.dur,1);
+    progT=k*k*(3-2*k);
+    if(trans.alignFrom){
+      const el=holdProg!=null?holdProg*trans.dur:now()-trans.t0;
+      const e=Math.min(el/(trans.dur+0.7),1),s=1-e*e*(3-2*e),a=trans.alignFrom;
+      gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+    }else gl.uniform3f(U.uAlign,1,0,0);
+    if(k>=1&&holdProg==null)finishTransition();
+  }else if(state!=='blink'){progT=0;gl.uniform3f(U.uAlign,1,0,0);}
+
+  gl.uniform1f(U.uProg,progT);gl.uniform1f(U.uTime,now());
+  gl.uniform1f(U.uMode,mode);gl.uniform1f(U.uDirY,dirY);
+  upload(cur,0);
+  if(nxt)upload(nxt,1); else upload(cur,1);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+
+  if(DEBUG){
+    const hud=document.getElementById('hud');hud.style.display='block';
+    hud.textContent=`state=${state} cur=${cur} nxt=${nxt} mode=${mode} prog=${progT.toFixed(2)}\n`+
+      `decoders=${decodersPlaying()} maxDec=${stats.maxDecoders} fps=${fpsEMA.toFixed(1)} uploads=${uploads}\n`+
+      Object.entries(V).map(([n,v])=>`${n}:${v.paused?'⏸':'▶'}${v.currentTime.toFixed(2)}`).join(' ');
+  }
+}
+
+/* ---------- boot: sequential warm-up, one decoder at a time ---------- */
+(async()=>{
+  try{await V.idleA.play();}catch(e){}
+  requestAnimationFrame(frame);
+  for(const name of ['idleB','spout','dive','roll','blink']){
+    const v=V[name];
+    try{await v.play();await waitFirstFrame(v,250);v.pause();v.currentTime=(name==='blink'?BLINK_SEG.start:0);}catch(e){}
+    await new Promise(r=>setTimeout(r,60));
+  }
+  window.__ready=true;
+  const auto=params.get('auto');
+  if(auto)setTimeout(()=>trigger(auto),parseInt(params.get('delay')||'800'));
+})();
+
+window.__rescue={trigger,state:()=>({state,cur,nxt,mode,progT,decoders:decodersPlaying(),
+  times:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,+v.currentTime.toFixed(2)]))}),
+  stats:()=>({maxDecoders:stats.maxDecoders,uploads,fps:+fpsEMA.toFixed(1),
+    transitions:stats.transitions,
+    frameMs:(()=>{const a=[...stats.frameTimes].sort((x,y)=>x-y);
+      return a.length?{n:a.length,p50:+a[a.length>>1].toFixed(1),
+        p95:+a[Math.floor(a.length*0.95)].toFixed(1),max:+a[a.length-1].toFixed(1)}:null;})()}),
+  seekIdle:t=>{V[idleCur].currentTime=t;},
+  hold:p=>{holdProg=p;},
+  release:()=>{holdProg=null;
+    if(trans){trans.t0=now()-0.5*trans.dur;V[trans.from].play().catch(()=>{});V[trans.to].play().catch(()=>{});}
+    if(state==='blink'){V.blink.play().catch(()=>{});V[idleCur].play().catch(()=>{});}}};
+</script>
+</body>
+</html>
