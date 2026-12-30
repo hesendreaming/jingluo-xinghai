@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=8">
+<link rel="preload" as="image" href="assets/poster.jpg?v=9">
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -16,81 +16,14 @@
   #fx{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;pointer-events:none}
   #poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;transition:opacity .6s}
   #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre;z-index:5}
-
-  /* ---- formal: settings entry + panel (unobtrusive, auto-dim) ---- */
-  #settingsBtn{position:absolute;right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));
-    width:36px;height:36px;border-radius:50%;border:1px solid rgba(190,235,255,.35);
-    background:rgba(4,38,63,.45);color:#cfefff;font-size:17px;line-height:1;cursor:pointer;
-    opacity:.30;transition:opacity .8s;z-index:10;padding:0;-webkit-tap-highlight-color:transparent}
-  #settingsBtn.dim{opacity:.10}
-  #settingsBtn:hover,#settingsBtn:focus-visible{opacity:.9;outline:none}
-  #panel{position:absolute;right:calc(14px + env(safe-area-inset-right));bottom:calc(60px + env(safe-area-inset-bottom));
-    width:min(320px,calc(100vw - 28px));max-height:calc(100vh - 90px);overflow-y:auto;z-index:11;
-    background:rgba(3,32,54,.88);color:#e6f5ff;border:1px solid rgba(150,220,255,.25);border-radius:16px;
-    padding:18px 20px;font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .35s,transform .35s,visibility .35s}
-  #panel.open{opacity:1;visibility:visible;transform:none}
-  #panel h1{font-size:19px;margin:0 28px 2px 0;font-weight:600;letter-spacing:.14em}
-  #panel .sub{color:#9fd0ea;font-size:12px;margin-bottom:12px}
-  #panel label{display:block;margin:12px 0 4px;color:#bfe6fa;font-size:13px}
-  #panel input[type=text]{width:100%;box-sizing:border-box;padding:9px 11px;border-radius:9px;
-    border:1px solid rgba(150,220,255,.35);background:rgba(255,255,255,.07);color:#fff;font-size:15px}
-  #panel input[type=text]::placeholder{color:#7fb6d4}
-  #panel .note{font-size:12px;color:#8fc3de;margin-top:4px}
-  #panel .creator{font-size:14px;margin:2px 0 0}
-  #panel .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
-  #panel .row span{color:#bfe6fa;font-size:13px}
-  #panel input[type=range]{flex:1;accent-color:#57c8f2}
-  #panel .toggle{min-width:52px;padding:6px 0;border-radius:999px;border:1px solid rgba(150,220,255,.4);
-    background:rgba(255,255,255,.06);color:#cfefff;cursor:pointer;font-size:13px}
-  #panel .toggle[aria-pressed=true]{background:rgba(87,200,242,.35);color:#fff}
-  #panel .wide{width:100%;margin-top:14px;padding:10px 0;border-radius:10px;cursor:pointer;
-    border:1px solid rgba(150,220,255,.4);background:rgba(87,200,242,.16);color:#eaf7ff;font-size:14px}
-  #panel .about{margin-top:14px;padding-top:12px;border-top:1px solid rgba(150,220,255,.18);
-    font-size:12px;color:#8fc3de}
-  #panelClose{position:absolute;top:10px;right:12px;width:30px;height:30px;border-radius:50%;
-    border:none;background:transparent;color:#bfe6fa;font-size:17px;cursor:pointer}
-  #panelStatus{font-size:12px;color:#ffd9a0;min-height:1.2em;margin-top:6px}
-  @media (prefers-color-scheme:light){
-    #panel{background:rgba(240,249,255,.93);color:#0a3550;border-color:rgba(10,90,140,.25)}
-    #panel .sub,#panel .note,#panel .about{color:#3d7296}
-    #panel label,#panel .row span{color:#14557e}
-    #panel input[type=text]{background:rgba(255,255,255,.85);color:#0a3550;border-color:rgba(10,90,140,.35)}
-    #panel input[type=text]::placeholder{color:#7aa7c2}
-    #panel .toggle{color:#14557e;border-color:rgba(10,90,140,.4)}
-    #panel .toggle[aria-pressed=true]{background:rgba(87,200,242,.45);color:#07304d}
-    #panel .wide{color:#0a3550;background:rgba(87,200,242,.22)}
-    #panelClose{color:#14557e}
-    #settingsBtn{background:rgba(240,249,255,.5);color:#0a4a73;border-color:rgba(10,90,140,.35)}
-  }
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=8" alt="">
+<img id="poster" src="assets/poster.jpg?v=9" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
-<button id="settingsBtn" aria-label="设置" title="设置">⚙</button>
-<section id="panel" aria-label="设置">
-  <button id="panelClose" aria-label="关闭">✕</button>
-  <h1>鲸落星海</h1>
-  <div class="sub">深海氛围互动作品</div>
-  <p class="creator" id="creatorLine">创作者：待填写</p>
-  <label for="nickname">创作者昵称</label>
-  <input type="text" id="nickname" maxlength="24" autocomplete="off"
-         placeholder="请填写理想社区昵称">
-  <div class="note">参赛登记的创作者昵称需与理想社区账号一致，填写后自动保存。</div>
-  <div class="row"><span>音量</span><input type="range" id="vol" min="0" max="100" step="1"></div>
-  <div class="row"><span>静音</span><button class="toggle" id="muteBtn" aria-pressed="false">关</button></div>
-  <div class="row"><span>深海环境音</span><button class="toggle" id="ambBtn" aria-pressed="true">开</button></div>
-  <div class="row"><span>手柄</span><span id="padStatus">未连接</span></div>
-  <button class="wide" id="fsBtn">全屏</button>
-  <div id="panelStatus" role="status"></div>
-  <div class="about">画面由 AI 生成。轻触海面，陪鲸鱼游一会儿。</div>
-</section>
 <audio id="ambient" loop preload="none"></audio>
-
 <script>
 'use strict';
 /* 纯视频版 v3（2026-12-30：12s 长待机 + 返回衔接修复）：
@@ -101,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=8'; // formal contest build (v7 core, verified by Rena) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=9'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -528,60 +461,14 @@ function plankton(x,y){
 }
 
 
-/* ================= formal additions: settings / audio / gamepad =================
+/* ================= formal additions: audio / gamepad (no visible UI) =================
    Visual + transition core above is the verified v7 build, unchanged.
    Continuous ambient audio is carried by an <audio> element (car-browser
    unified pause/resume); the loop is synthesized at runtime, no external
    files. One-shot interaction sounds are WebAudio synthesis. */
-const SETTINGS_KEY='jingluo.settings.v1', NICK_KEY='jingluo.nickname';
-const settings={volume:0.8,muted:false,ambient:true};
-try{Object.assign(settings,JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}'));}catch(e){}
-function saveSettings(){try{localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));}catch(e){}}
-let nickname='';
-try{nickname=localStorage.getItem(NICK_KEY)||'';}catch(e){}
-const nickParam=params.get('nickname');
-if(nickParam){nickname=nickParam.slice(0,24);
-  try{localStorage.setItem(NICK_KEY,nickname);}catch(e){}}
-
+/* Fixed gentle levels; volume is controlled by the car / device. */
+const MASTER_LEVEL=0.72, AMBIENT_LEVEL=0.44;
 const $=id=>document.getElementById(id);
-const panel=$('panel'),settingsBtn=$('settingsBtn'),panelStatus=$('panelStatus');
-let dimTimer=null;
-function wakeSettingsBtn(){settingsBtn.classList.remove('dim');
-  clearTimeout(dimTimer);dimTimer=setTimeout(()=>settingsBtn.classList.add('dim'),4000);}
-wakeSettingsBtn();
-function refreshPanel(){
-  $('nickname').value=nickname;
-  $('creatorLine').textContent=nickname?('创作者：'+nickname):'创作者：待填写（请填写理想社区昵称）';
-  $('vol').value=Math.round(settings.volume*100);
-  const m=$('muteBtn');m.textContent=settings.muted?'开':'关';m.setAttribute('aria-pressed',settings.muted);
-  const a=$('ambBtn');a.textContent=settings.ambient?'开':'关';a.setAttribute('aria-pressed',settings.ambient);
-  $('fsBtn').textContent=document.fullscreenElement?'退出全屏':'全屏';
-}
-function openPanel(){refreshPanel();panel.classList.add('open');wakeSettingsBtn();}
-function closePanel(){panel.classList.remove('open');wakeSettingsBtn();}
-settingsBtn.addEventListener('click',e=>{e.stopPropagation();
-  panel.classList.contains('open')?closePanel():openPanel();});
-$('panelClose').addEventListener('click',closePanel);
-for(const el of [panel,settingsBtn])
-  for(const ev of ['pointerdown','pointermove','pointerup','touchstart'])
-    el.addEventListener(ev,e=>e.stopPropagation(),{passive:true});
-$('nickname').addEventListener('input',e=>{nickname=e.target.value.trim().slice(0,24);
-  try{localStorage.setItem(NICK_KEY,nickname);}catch(err){}
-  $('creatorLine').textContent=nickname?('创作者：'+nickname):'创作者：待填写（请填写理想社区昵称）';});
-$('vol').addEventListener('input',e=>{settings.volume=e.target.value/100;
-  if(settings.volume>0)settings.muted=false;saveSettings();applyAudioLevels();refreshPanel();});
-$('muteBtn').addEventListener('click',()=>{settings.muted=!settings.muted;
-  saveSettings();applyAudioLevels();refreshPanel();});
-$('ambBtn').addEventListener('click',()=>{settings.ambient=!settings.ambient;
-  saveSettings();applyAudioLevels();refreshPanel();});
-$('fsBtn').addEventListener('click',async()=>{
-  try{
-    if(document.fullscreenElement)await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen();
-    panelStatus.textContent='';
-  }catch(e){panelStatus.textContent='全屏未能开启，可在当前区域继续观看。';}
-  refreshPanel();});
-document.addEventListener('fullscreenchange',()=>{refreshPanel();resize();});
 addEventListener('orientationchange',()=>setTimeout(resize,120));
 if(window.visualViewport)visualViewport.addEventListener('resize',resize);
 
@@ -598,14 +485,10 @@ function ensureAudio(){
   applyAudioLevels();buildAmbientLoop();
 }
 function applyAudioLevels(){
-  const v=settings.muted?0:settings.volume;
-  if(masterGain&&AC)masterGain.gain.setTargetAtTime(v*0.9,AC.currentTime,0.08);
-  ambientEl.volume=Math.min(1,v*0.55);
-  if(audioStarted){
-    if(settings.ambient&&!settings.muted&&ambientReady&&ambientEl.paused&&!document.hidden)
-      ambientEl.play().catch(()=>{});
-    if((!settings.ambient||settings.muted)&&!ambientEl.paused)ambientEl.pause();
-  }
+  if(masterGain&&AC)masterGain.gain.setTargetAtTime(MASTER_LEVEL,AC.currentTime,0.08);
+  ambientEl.volume=AMBIENT_LEVEL;
+  if(audioStarted&&ambientReady&&ambientEl.paused&&!document.hidden)
+    ambientEl.play().catch(()=>{});
 }
 /* Render a seamless deep-sea ambient loop offline -> WAV blob -> <audio loop>.
    Brown-noise swell through a lowpass, slow LFO, faint sub sine; ends crossfaded. */
@@ -665,7 +548,7 @@ addEventListener('keydown',startAudioOnce,{capture:true});
 
 /* one-shot synthesized interaction sounds (gentle levels) */
 function tone(f0,f1,dur,type='sine',peak=0.16,delay=0,vib=0){
-  if(!AC||settings.muted)return;
+  if(!AC)return;
   const t=AC.currentTime+delay,o=AC.createOscillator(),g=AC.createGain();
   o.type=type;o.frequency.setValueAtTime(f0,t);
   o.frequency.exponentialRampToValueAtTime(Math.max(f1,1),t+dur);
@@ -678,7 +561,7 @@ function tone(f0,f1,dur,type='sine',peak=0.16,delay=0,vib=0){
   o.connect(g);g.connect(masterGain);o.start(t);o.stop(t+dur+0.05);
 }
 function noiseBurst(dur,fFrom,fTo,peak=0.12,delay=0,type='bandpass'){
-  if(!AC||settings.muted)return;
+  if(!AC)return;
   const t=AC.currentTime+delay,len=Math.ceil(AC.sampleRate*dur);
   const buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
   for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
@@ -693,7 +576,7 @@ function noiseBurst(dur,fFrom,fTo,peak=0.12,delay=0,type='bandpass'){
 }
 function sfx(name){
   try{
-    if(!AC||settings.muted)return;
+    if(!AC)return;
     if(name==='blink'){            // whale-song resonance
       tone(392,587,1.7,'sine',0.15,0,7);tone(784,1046,1.4,'sine',0.045,0.08,9);
       tone(587,440,1.5,'sine',0.07,0.75,6);
@@ -729,23 +612,18 @@ document.addEventListener('visibilitychange',()=>{
 
 /* ---- keyboard fallback ---- */
 addEventListener('keydown',e=>{
-  if(e.target&&e.target.tagName==='INPUT'&&e.target.type==='text')return;
   const k=e.key;
-  if(k==='Escape'){closePanel();return;}
   if(k===' '||k==='Enter'){e.preventDefault();trigger('blink');}
   else if(k==='ArrowUp'||k==='w'||k==='W'){e.preventDefault();trigger('spout');}
   else if(k==='ArrowDown'||k==='s'||k==='S'){e.preventDefault();trigger('dive');}
   else if(k==='r'||k==='R'||k==='b'||k==='B')trigger('roll');
-  else if(k==='m'||k==='M'){settings.muted=!settings.muted;saveSettings();applyAudioLevels();refreshPanel();}
-  else if(k==='f'||k==='F')$('fsBtn').click();
 });
 
 /* ---- gamepad (rear-seat): A blink / B roll / X dive / Y spout, d-pad up/down,
         left stick stirs plankton glow ---- */
 let padPrev=[],padGlow={x:0.5,y:0.5};
-addEventListener('gamepadconnected',e=>{
-  $('padStatus').textContent='已连接';startAudioOnce();});
-addEventListener('gamepaddisconnected',()=>{$('padStatus').textContent='未连接';padPrev=[];});
+addEventListener('gamepadconnected',()=>{startAudioOnce();});
+addEventListener('gamepaddisconnected',()=>{padPrev=[];});
 const PAD_MAP={0:'blink',1:'roll',2:'dive',3:'spout',12:'spout',13:'dive'};
 function pollGamepad(){
   const pads=navigator.getGamepads?navigator.getGamepads():[];
@@ -763,17 +641,14 @@ function pollGamepad(){
     plankton(padGlow.x*innerWidth,padGlow.y*innerHeight);
   }
 }
-window.__formal={settings:()=>({...settings,nickname}),
-  audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
-    ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),
-  openPanel,closePanel,sfx};
+window.__formal={audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
+    ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),sfx};
 
 /* ---------- gestures ---------- */
 let pDown=null,lastTap=0,tapTimer=null;
-addEventListener('pointerdown',e=>{wakeSettingsBtn();if(e.target.closest&&e.target.closest('#panel,#settingsBtn'))return;pDown={x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
+addEventListener('pointerdown',e=>{pDown={x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
 addEventListener('pointermove',e=>{if(pDown)plankton(e.clientX,e.clientY);});
 addEventListener('pointerup',e=>{
-  if(e.target.closest&&e.target.closest('#panel,#settingsBtn')){pDown=null;return;}
   if(!pDown)return;
   const dx=e.clientX-pDown.x,dy=e.clientY-pDown.y,dt=now()-pDown.t;pDown=null;
   if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&dt<0.6){
