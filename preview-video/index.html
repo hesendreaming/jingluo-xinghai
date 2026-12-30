@@ -31,35 +31,35 @@
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
 const CLIPS = {
-  idleA:'assets/video/whale_idle_long.mp4',
-  idleB:'assets/video/whale_idle_long.mp4',
+  idleA:'assets/video/whale_idle_v5.mp4',
+  idleB:'assets/video/whale_idle_v5.mp4',
   blink:'assets/video/whale_blink_web.mp4',
   spout:'assets/video/whale_spout_v4.mp4',
   dive :'assets/video/whale_dive_web.mp4',
   roll :'assets/video/whale_roll_v4.mp4'
 };
-const ALIGN = {  // 触发侧对齐，按新待机首帧复核（fit_return.py 同法拟合，取新旧较优者）
-  blink:{scale:1.160, dx:+0.155, dy:-0.020},
-  spout:{scale:0.995, dx:-0.010, dy:-0.022},
-  dive :{scale:0.990, dx:+0.040, dy:+0.025},
-  roll :{scale:1.020, dx:+0.105, dy: 0.000}
+const ALIGN = {  // 触发侧对齐，v5 待机 refit（fit_align 待机帧 vs 动作首帧，MAE 22/16/18/17 -> 14/12/12/12）
+  blink:{scale:1.240, dx:+0.115, dy: 0.000},
+  spout:{scale:1.160, dx:-0.055, dy:-0.015},
+  dive :{scale:1.130, dx:-0.005, dy:+0.060},
+  roll :{scale:1.150, dx:+0.080, dy: 0.000}
 };
 /* 返回侧参数（fit_return.py 对新待机重算，2026-12-30）：
    idleT=动作播放期间隐藏预定位的待机切入点（文件时间，含 0.5s 前把手）；
    startBeforeEnd=动作结束前多少秒启动返回溶解；dur=溶解时长；
    align=把待机帧拟合到动作尾帧的变换，溶解中缓动回恒等；
    star=返回星光遮罩强度。换待机素材后重跑 fit_return.py 更新此表。 */
-const RETURN = {
-  spout:{idleT:0.833,  startBeforeEnd:0.42, dur:0.85, star:0.9,
-         align:{scale:1.020, dx:+0.010, dy:+0.045}},
-  dive :{idleT:10.083, startBeforeEnd:0.29, dur:0.95, star:1.0,
-         align:{scale:1.020, dx:-0.020, dy:-0.020}},
-  roll :{idleT:8.417,  startBeforeEnd:0.67, dur:1.10, star:0.85,
-         align:{scale:1.010, dx:-0.100, dy:+0.030}}
+const RETURN = {  // v5 待机 refit（fit_return.py，排除循环溶解区；dur/star 沿用 v4 调校）
+  spout:{idleT:1.500,  startBeforeEnd:0.29, dur:0.85, star:0.9,
+         align:{scale:0.970, dx:+0.055, dy:+0.010}},
+  dive :{idleT:1.667,  startBeforeEnd:0.29, dur:0.95, star:1.0,
+         align:{scale:1.010, dx:+0.040, dy:-0.065}},
+  roll :{idleT:3.333,  startBeforeEnd:0.67, dur:1.10, star:0.85,
+         align:{scale:1.000, dx:-0.035, dy:-0.005}}
 };
 const BLINK_SEG = {start:0.8, end:3.6};
-const IDLE_T0 = 0.5;          // 12s 循环体在文件中的起点（首尾各 0.5s 把手帧）
-const IDLE_HANDOFF_T = 12.0;  // 到此启动备用路（把手区逐帧相同，零重影交接）
+const IDLE_T0 = 0.5;          // v5: 7.21s 循环体在文件中的起点（首尾各 0.5s 把手帧）
+const IDLE_HANDOFF_T = 7.708; // 到此启动备用路（把手区逐帧相同，零重影交接）
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
 const STILL = params.has('still');   // 截图用：冻结粒子时钟
