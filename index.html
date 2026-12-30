@@ -1,396 +1,939 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh" style="background:#03263f">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>鲸落星海</title>
+<meta name="description" content="鲸落星海 · 深海氛围互动作品">
+<meta name="theme-color" content="#03263f">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
+<link rel="preload" as="image" href="assets/poster.jpg?v=8">
 <style>
-  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{width:100%;height:100%;overflow:hidden;background:#04101f}
-  body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
-  .stage{position:fixed;inset:0;overflow:hidden;background:#04101f}
-  video.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .45s ease,transform .45s ease;transform:scale(1.012);will-change:opacity,transform;pointer-events:none}
-  video.layer.on{opacity:1;transform:scale(1)}
-  #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-  #cornerBar{position:fixed;z-index:5;display:flex;gap:8px;top:max(14px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));opacity:.55;transition:opacity 1.2s}
-  #cornerBar.faded{opacity:.14}
-  .iconBtn{width:42px;height:42px;border-radius:50%;border:1px solid rgba(200,225,255,.22);background:rgba(10,30,55,.28);color:rgba(220,240,255,.85);font-size:17px;cursor:pointer}
-  #setDot{position:fixed;z-index:5;right:max(16px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));width:34px;height:34px;border-radius:50%;border:1px solid rgba(200,225,255,.14);background:rgba(10,30,55,.2);color:rgba(210,235,255,.45);font-size:15px;cursor:pointer}
-  #portraitHint{position:fixed;left:50%;top:16%;transform:translateX(-50%);z-index:6;display:none;color:rgba(235,248,255,.92);background:rgba(8,30,55,.45);border:1px solid rgba(190,225,255,.3);padding:.6em 1.3em;border-radius:999px;font-size:16px;letter-spacing:.12em;pointer-events:none}
-  #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:20;opacity:0;pointer-events:none;color:#eaf6ff;background:rgba(8,30,55,.6);border:1px solid rgba(190,225,255,.35);padding:.55em 1.2em;border-radius:999px;font-size:15px;letter-spacing:.08em;transition:opacity .4s}
-  #toast.show{opacity:1}
-  .mask{position:fixed;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(3,10,22,.6);padding:20px}
-  .mask.open{display:flex}
-  .panel{width:min(480px,94vw);max-height:88vh;overflow-y:auto;border-radius:22px;padding:26px;color:#eaf4ff;background:linear-gradient(160deg,rgba(10,38,66,.96),rgba(6,20,40,.96));border:1px solid rgba(160,210,255,.3)}
-  .panel h2{font-size:23px;letter-spacing:.14em;margin-bottom:8px;font-weight:600}
-  .panel p{opacity:.8;font-size:15px;line-height:1.7}
-  .panel label{display:block;font-size:14px;opacity:.85;margin:16px 0 6px}
-  .panel input{width:100%;font-size:18px;padding:12px 14px;border-radius:12px;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(180,220,255,.35);outline:none;font-family:inherit}
-  .panel button{margin-top:20px;width:100%;padding:13px;border-radius:999px;border:1px solid rgba(180,220,255,.4);background:rgba(30,90,150,.55);color:#fff;font-size:17px;letter-spacing:.1em;cursor:pointer}
+  html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
+  #gl{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;visibility:hidden;z-index:3;pointer-events:none}
+  #fx{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;pointer-events:none}
+  #poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;transition:opacity .6s}
+  #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre;z-index:5}
+
+  /* ---- formal: settings entry + panel (unobtrusive, auto-dim) ---- */
+  #settingsBtn{position:absolute;right:calc(14px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));
+    width:36px;height:36px;border-radius:50%;border:1px solid rgba(190,235,255,.35);
+    background:rgba(4,38,63,.45);color:#cfefff;font-size:17px;line-height:1;cursor:pointer;
+    opacity:.30;transition:opacity .8s;z-index:10;padding:0;-webkit-tap-highlight-color:transparent}
+  #settingsBtn.dim{opacity:.10}
+  #settingsBtn:hover,#settingsBtn:focus-visible{opacity:.9;outline:none}
+  #panel{position:absolute;right:calc(14px + env(safe-area-inset-right));bottom:calc(60px + env(safe-area-inset-bottom));
+    width:min(320px,calc(100vw - 28px));max-height:calc(100vh - 90px);overflow-y:auto;z-index:11;
+    background:rgba(3,32,54,.88);color:#e6f5ff;border:1px solid rgba(150,220,255,.25);border-radius:16px;
+    padding:18px 20px;font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .35s,transform .35s,visibility .35s}
+  #panel.open{opacity:1;visibility:visible;transform:none}
+  #panel h1{font-size:19px;margin:0 28px 2px 0;font-weight:600;letter-spacing:.14em}
+  #panel .sub{color:#9fd0ea;font-size:12px;margin-bottom:12px}
+  #panel label{display:block;margin:12px 0 4px;color:#bfe6fa;font-size:13px}
+  #panel input[type=text]{width:100%;box-sizing:border-box;padding:9px 11px;border-radius:9px;
+    border:1px solid rgba(150,220,255,.35);background:rgba(255,255,255,.07);color:#fff;font-size:15px}
+  #panel input[type=text]::placeholder{color:#7fb6d4}
+  #panel .note{font-size:12px;color:#8fc3de;margin-top:4px}
+  #panel .creator{font-size:14px;margin:2px 0 0}
+  #panel .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+  #panel .row span{color:#bfe6fa;font-size:13px}
+  #panel input[type=range]{flex:1;accent-color:#57c8f2}
+  #panel .toggle{min-width:52px;padding:6px 0;border-radius:999px;border:1px solid rgba(150,220,255,.4);
+    background:rgba(255,255,255,.06);color:#cfefff;cursor:pointer;font-size:13px}
+  #panel .toggle[aria-pressed=true]{background:rgba(87,200,242,.35);color:#fff}
+  #panel .wide{width:100%;margin-top:14px;padding:10px 0;border-radius:10px;cursor:pointer;
+    border:1px solid rgba(150,220,255,.4);background:rgba(87,200,242,.16);color:#eaf7ff;font-size:14px}
+  #panel .about{margin-top:14px;padding-top:12px;border-top:1px solid rgba(150,220,255,.18);
+    font-size:12px;color:#8fc3de}
+  #panelClose{position:absolute;top:10px;right:12px;width:30px;height:30px;border-radius:50%;
+    border:none;background:transparent;color:#bfe6fa;font-size:17px;cursor:pointer}
+  #panelStatus{font-size:12px;color:#ffd9a0;min-height:1.2em;margin-top:6px}
+  @media (prefers-color-scheme:light){
+    #panel{background:rgba(240,249,255,.93);color:#0a3550;border-color:rgba(10,90,140,.25)}
+    #panel .sub,#panel .note,#panel .about{color:#3d7296}
+    #panel label,#panel .row span{color:#14557e}
+    #panel input[type=text]{background:rgba(255,255,255,.85);color:#0a3550;border-color:rgba(10,90,140,.35)}
+    #panel input[type=text]::placeholder{color:#7aa7c2}
+    #panel .toggle{color:#14557e;border-color:rgba(10,90,140,.4)}
+    #panel .toggle[aria-pressed=true]{background:rgba(87,200,242,.45);color:#07304d}
+    #panel .wide{color:#0a3550;background:rgba(87,200,242,.22)}
+    #panelClose{color:#14557e}
+    #settingsBtn{background:rgba(240,249,255,.5);color:#0a4a73;border-color:rgba(10,90,140,.35)}
+  }
 </style>
 </head>
 <body>
-<div class="stage" id="stage">
-  <video class="layer on" id="vIdle" src="assets/video/whale_idle_loop_web.mp4" muted playsinline preload="auto"></video>
-  <video class="layer" id="vIdleB" src="assets/video/whale_idle_loop_web.mp4" muted playsinline preload="auto"></video>
-  <video class="layer act" data-clip="blink" src="assets/video/whale_blink_web.mp4" muted playsinline preload="auto"></video>
-  <video class="layer act" data-clip="spout" src="assets/video/whale_spout_web.mp4" muted playsinline preload="auto"></video>
-  <video class="layer act" data-clip="dive" src="assets/video/whale_dive_web.mp4" muted playsinline preload="auto"></video>
-  <video class="layer act" data-clip="roll" src="assets/video/whale_roll_web.mp4" muted playsinline preload="auto"></video>
-  <canvas id="fx"></canvas>
-</div>
-<div id="cornerBar">
-  <button class="iconBtn" id="muteBtn" type="button" aria-label="静音">♪</button>
-  <button class="iconBtn" id="fsBtn" type="button" aria-label="全屏">⛶</button>
-</div>
-<div id="portraitHint">请横屏观看以获得最佳海洋体验</div>
-<div id="toast"></div>
-<audio id="ambient" loop preload="auto"></audio>
-<button id="setDot" type="button" aria-label="设置">·</button>
-<div class="mask" id="setMask">
-  <div class="panel">
-    <h2>鲸落星海</h2>
-    <p>一片可以用指尖唤醒的深海。</p>
-    <label for="creatorName">创作者昵称（与理想社区账号一致）</label>
-    <input id="creatorName" maxlength="20" placeholder="填写你的理想社区昵称" autocomplete="off">
-    <button id="setClose" type="button">完成</button>
-  </div>
-</div>
+<img id="poster" src="assets/poster.jpg?v=8" alt="">
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<div id="hud"></div>
+<button id="settingsBtn" aria-label="设置" title="设置">⚙</button>
+<section id="panel" aria-label="设置">
+  <button id="panelClose" aria-label="关闭">✕</button>
+  <h1>鲸落星海</h1>
+  <div class="sub">深海氛围互动作品</div>
+  <p class="creator" id="creatorLine">创作者：待填写</p>
+  <label for="nickname">创作者昵称</label>
+  <input type="text" id="nickname" maxlength="24" autocomplete="off"
+         placeholder="请填写理想社区昵称">
+  <div class="note">参赛登记的创作者昵称需与理想社区账号一致，填写后自动保存。</div>
+  <div class="row"><span>音量</span><input type="range" id="vol" min="0" max="100" step="1"></div>
+  <div class="row"><span>静音</span><button class="toggle" id="muteBtn" aria-pressed="false">关</button></div>
+  <div class="row"><span>深海环境音</span><button class="toggle" id="ambBtn" aria-pressed="true">开</button></div>
+  <div class="row"><span>手柄</span><span id="padStatus">未连接</span></div>
+  <button class="wide" id="fsBtn">全屏</button>
+  <div id="panelStatus" role="status"></div>
+  <div class="about">画面由 AI 生成。轻触海面，陪鲸鱼游一会儿。</div>
+</section>
+<audio id="ambient" loop preload="none"></audio>
+
 <script>
-(function(){
-"use strict";
-var CLIPS={
-  blink:'assets/video/whale_blink.mp4',
-  spout:'assets/video/whale_spout.mp4',
-  dive:'assets/video/whale_dive.mp4',
-  roll:'assets/video/whale_roll.mp4'
+'use strict';
+/* 纯视频版 v3（2026-12-30：12s 长待机 + 返回衔接修复）：
+   - 待机素材 whale_idle_v2.mp4：原片 0–4.75s（避开 4.75s 后冻结尾）中切对调 + 0.5s 溶解，
+     循环体 4.25s，文件首尾各带 0.5s 重叠把手帧（与循环另一端逐帧相同）。
+   - 常态渲染走 <video> 直显（硬件解码+合成器），WebGL 只在转场/眨眼蒙版时升起，
+     升起/落下各 130ms 与下层同一画面交叉淡化，避免色彩/帧跳变。
+   - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
+   - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
+   解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
+const ASSET_V='?v=8'; // formal contest build (v7 core, verified by Rena) // bump on every deploy: stale index/asset mix guard
+const CLIPS = {
+  idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
+  idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
+  blink:'assets/video/whale_blink_web.mp4'+ASSET_V,
+  spout:'assets/video/whale_spout_v4.mp4'+ASSET_V,
+  dive :'assets/video/whale_dive_web.mp4'+ASSET_V,
+  roll :'assets/video/whale_roll_v5.mp4'+ASSET_V
 };
-var vIdle=document.getElementById('vIdle');
-var clipEls={};
-document.querySelectorAll('video.act').forEach(function(v){ clipEls[v.dataset.clip]=v; });
-var busy=false, deepMode=false, muted=false;
-try{ var saved=JSON.parse(localStorage.getItem('jingluo:state')||'{}'); deepMode=!!saved.deep; muted=!!saved.muted; }catch(e){}
-function saveState(){ try{ localStorage.setItem('jingluo:state',JSON.stringify({deep:deepMode,muted:muted})); }catch(e){} }
-vIdle.play().catch(function(){});
-/* warm up decoders: play each action clip muted for a moment at load so first trigger has no decode stall */
-function warmUp(){
-  Object.keys(clipEls).forEach(function(k){
-    var v=clipEls[k];
-    v.muted=true;
-    var p=v.play();
-    if(p&&p.then) p.then(function(){ setTimeout(function(){ v.pause(); try{v.currentTime=0;}catch(e){} },120); }).catch(function(){});
-  });
-}
-if(document.readyState==='complete') setTimeout(warmUp,600);
-else window.addEventListener('load',function(){ setTimeout(warmUp,600); });
-var pendingClip=null,pendingDone=null;
-function playClip(name,done){
-  if(busy||pendingClip||!clipEls[name]) return false;
-  /* queue to idle loop boundary (anchor pose) for a seamless cut;
-     speed idle up slightly so the wait stays short and feels like anticipation */
-  pendingClip=name; pendingDone=done;
-  var dur=vIdle.duration||10, remain=dur-vIdle.currentTime;
-  return true;
-}
+const ALIGN = {  // 触发侧对齐，v5 待机 refit（fit_align 待机帧 vs 动作首帧，MAE 22/16/18/17 -> 14/12/12/12）
+  blink:{scale:1.240, dx:+0.115, dy: 0.000},
+  spout:{scale:1.160, dx:-0.055, dy:-0.015},
+  dive :{scale:1.130, dx:-0.005, dy:+0.060},
+  roll :{scale:1.150, dx:+0.080, dy: 0.000}
+};
+/* 返回侧参数（fit_return.py 对新待机重算，2026-12-30）：
+   idleT=动作播放期间隐藏预定位的待机切入点（文件时间，含 0.5s 前把手）；
+   startBeforeEnd=动作结束前多少秒启动返回溶解；dur=溶解时长；
+   align=把待机帧拟合到动作尾帧的变换，溶解中缓动回恒等；
+   star=返回星光遮罩强度。换待机素材后重跑 fit_return.py 更新此表。 */
+const RETURN = {  // v5 待机 refit（fit_return.py，排除循环溶解区；dur/star 沿用 v4 调校）
+  spout:{idleT:1.500,  startBeforeEnd:0.29, dur:0.85, star:0.9,
+         align:{scale:0.970, dx:+0.055, dy:+0.010}},
+  dive :{idleT:1.667,  startBeforeEnd:0.29, dur:0.95, star:1.0,
+         align:{scale:1.010, dx:+0.040, dy:-0.065}},
+  roll :{idleT:5.083,  startBeforeEnd:0.46, dur:1.30, star:0.9,
+         align:{scale:1.080, dx: 0.000, dy:-0.010}}
+};
+const BLINK_SEG = {start:0.8, end:3.6};
+const IDLE_T0 = 0.5;          // v5: 7.21s 循环体在文件中的起点（首尾各 0.5s 把手帧）
+const IDLE_HANDOFF_T = 7.708; // 到此启动备用路（把手区逐帧相同，零重影交接）
+const params = new URLSearchParams(location.search);
+const DEBUG = params.has('debug');
+const STILL = params.has('still');   // 截图用：冻结粒子时钟
 
-/* double-buffered idle loop: start the twin 0.45s before the end and crossfade,
-   so the loop restart never seeks on the visible element */
-var vIdleB=document.getElementById('vIdleB'), idleEls=[vIdle,vIdleB], idleIdx=0, idleSwapping=false;
-function idleTick(){
-  var cur=idleEls[idleIdx], nxt=idleEls[1-idleIdx];
-  if(!cur.duration||idleSwapping) return;
-  if(cur.duration-cur.currentTime<=0.45){
-    idleSwapping=true;
-    try{ nxt.currentTime=0; }catch(e){}
-    var p=nxt.play(); if(p&&p.catch) p.catch(function(){});
-    nxt.classList.add('on');
-    setTimeout(function(){
-      cur.classList.remove('on'); cur.pause();
-      idleIdx=1-idleIdx; vIdle=idleEls[idleIdx]; idleSwapping=false;
-    },460);
+/* ---------- video elements (stage layers) ---------- */
+const V = {};
+for (const [name,src] of Object.entries(CLIPS)){
+  const v=document.createElement('video');
+  v.src=src; v.muted=true; v.playsInline=true; v.preload=name.startsWith('idle')?'auto':'metadata';
+  v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
+  v.className='stage';
+  v.style.zIndex = name.startsWith('idle') ? 1 : 2;
+  document.body.appendChild(v); V[name]=v;
+}
+function showLayer(name,opacity=1){const v=V[name];v.style.visibility='visible';v.style.opacity=opacity;}
+function hideLayer(name){const v=V[name];v.style.opacity=0;v.style.visibility='hidden';}
+
+/* ---------- WebGL (transitions + blink mask only) ---------- */
+const canvas=document.getElementById('gl');
+const glOpts={antialias:false,alpha:false,preserveDrawingBuffer:params.has('shot')};
+const gl=canvas.getContext('webgl2',glOpts)||canvas.getContext('webgl',glOpts);
+const IS_GL2=typeof WebGL2RenderingContext!=='undefined'&&gl instanceof WebGL2RenderingContext;
+const VS=`attribute vec2 p;varying vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}`;
+const FS=`
+precision highp float;varying vec2 uv;
+uniform sampler2D texA,texB;
+uniform float uProg,uTime,uMode,uDirY;
+uniform vec3 uAlign;
+uniform vec2 uCoverS,uCoverO;
+uniform vec2 uMaskC,uMaskR;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=0.5,s=0.;for(int i=0;i<3;i++){s+=a*noise(p);p*=2.03;a*=0.5;}return s;}
+vec2 cover(vec2 u){return u*uCoverS+uCoverO;}
+vec2 alignB(vec2 u){return (u-0.5)/uAlign.x+0.5-vec2(uAlign.y,uAlign.z);}
+void main(){
+  vec2 u=cover(uv);
+  float n=fbm(vec2(uv.x*11.0,uv.y*6.0)+vec2(uTime*0.03,-uTime*0.05));
+  float caustic=pow(1.0-abs(2.0*n-1.0),3.0);
+  float amp=sin(clamp(uProg,0.,1.)*3.14159);
+  vec2 distort=vec2(noise(uv*9.0+uTime*0.2)-0.5,noise(uv*9.0+7.3-uTime*0.15)-0.5)*0.022*amp;
+  vec3 colA=texture2D(texA,u+distort).rgb;
+  vec2 bUv=alignB(uv);
+  vec3 colB=texture2D(texB,cover(bUv)-distort).rgb;
+  vec2 eDist=min(bUv,1.0-bUv);
+  float edgeFade=smoothstep(-0.02,0.06,min(eDist.x,eDist.y));
+  float alpha;
+  if(uMode<0.5){ alpha=0.0; }
+  else if(uMode<1.5){
+    float field=n*0.75+(uv.y-0.5)*uDirY*0.45+0.125;
+    float th=uProg*1.25-0.125;
+    // v7 fix: alpha must go 0->1 as prog 0->1 (A dissolves into B).
+    // The old smoothstep(th,field) ran B->A: instant cut to B at dissolve
+    // start, drift back to A, then a hard snap to B at finish. Latent since
+    // the first preview; v6 belly->cruise return exposed it fully.
+    alpha=1.0-smoothstep(th-0.14,th+0.14,field);
+  } else {
+    vec2 d=(uv-uMaskC)/uMaskR;
+    alpha=(1.0-smoothstep(0.28,1.0,length(d)))*uProg;
+  }
+  alpha*=edgeFade;
+  vec3 col=mix(colA,colB,alpha);
+  float band=alpha*(1.0-alpha)*4.0;
+  col+=band*caustic*vec3(0.02,0.09,0.13)*amp;
+  gl_FragColor=vec4(col,1.0);
+}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);gl.useProgram(prog);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const locP=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(locP);
+gl.vertexAttribPointer(locP,2,gl.FLOAT,false,0,0);
+const U={};['texA','texB','uProg','uTime','uMode','uDirY','uAlign','uCoverS','uCoverO','uMaskC','uMaskR']
+  .forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+gl.uniform1i(U.texA,0);gl.uniform1i(U.texB,1);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+
+const TEX={},lastUpload={};
+for(const name of Object.keys(CLIPS)){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  const wrap=IS_GL2?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([3,38,63,255]));
+  TEX[name]=t;lastUpload[name]=-1;
+}
+let uploads=0;
+function upload(name,unit){
+  const v=V[name];gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,TEX[name]);
+  if(v.readyState>=2 && v.currentTime!==lastUpload[name]){
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
+    lastUpload[name]=v.currentTime;uploads++;
   }
 }
-function checkPending(){
-  if(!pendingClip) return;
-  var dur=vIdle.duration||10, remain=dur-vIdle.currentTime;
-  if(remain<=0.32||vIdle.currentTime<0.25){
-    var name=pendingClip,done=pendingDone;
-    pendingClip=null;pendingDone=null;
-    startClip(name,done);
-  }
-}
-function startClip(name,done){
-  busy=true;
-  var v=clipEls[name];
-  if(v.currentTime>0.25){ try{ v.currentTime=0; }catch(e){} }
-  var p=v.play(); if(p&&p.catch) p.catch(function(){});
-  /* start fading in only once frames are actually flowing */
-  var shown=false;
-  function show(){ if(shown) return; shown=true; v.classList.add('on'); }
-  if(v.requestVideoFrameCallback) v.requestVideoFrameCallback(show);
-  setTimeout(show,180);
-  v.onended=function(){
-    v.classList.remove('on');
-    setTimeout(function(){ busy=false; try{ v.currentTime=0; }catch(e){} if(done) done(); },480);
-  };
-  return true;
-}
-
-/* ---------- fx particle layer ---------- */
-var canvas=document.getElementById('fx'), ctx=canvas.getContext('2d');
-var W=0,H=0,particles=[],rings=[],touchPt=null;
+const fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+let fxDpr=1;
 function resize(){
-  var dpr=Math.min(window.devicePixelRatio||1,1.5);
-  W=window.innerWidth; H=window.innerHeight;
-  canvas.width=Math.round(W*dpr); canvas.height=Math.round(H*dpr);
-  ctx.setTransform(dpr,0,0,dpr,0,0);
-  document.getElementById('portraitHint').style.display=(W<=H)?'block':'none';
+  const dpr=Math.min(devicePixelRatio||1,1.5);
+  let w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+  const cap=1920; if(w>cap){h=Math.round(h*cap/w);w=cap;}
+  canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);
+  const va=1680/720,ca=w/h;let sx=1,sy=1,ox=0,oy=0;
+  if(ca>va){sy=va/ca;oy=(1-sy)/2;}else{sx=ca/va;ox=(1-sx)/2;}
+  gl.uniform2f(U.uCoverS,sx,sy);gl.uniform2f(U.uCoverO,ox,oy);
+  fxDpr=dpr;fx.width=Math.round(innerWidth*dpr);fx.height=Math.round(innerHeight*dpr);
+  fctx.setTransform(dpr,0,0,dpr,0,0);
 }
-var rt=null;
-window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(resize,100);});
-if(window.ResizeObserver) new ResizeObserver(function(){clearTimeout(rt);rt=setTimeout(resize,80);}).observe(document.body);
-function burst(x,y,n,gold){
-  for(var i=0;i<n;i++) particles.push({x:x+(Math.random()-0.5)*36,y:y+(Math.random()-0.5)*36,
-    vx:(Math.random()-0.5)*0.7,vy:-0.25-Math.random()*0.7,r:1+Math.random()*2.6,life:1,gold:gold&&Math.random()<0.6});
-}
-var running=true;
-function frame(t){
-  if(!running) return;
-  requestAnimationFrame(frame);
-  ctx.clearRect(0,0,W,H);
-  ctx.save(); ctx.globalCompositeOperation='lighter';
-  particles=particles.filter(function(p){
-    p.x+=p.vx+Math.sin(t*0.002+p.y*0.02)*0.3; p.y+=p.vy; p.life-=0.012;
-    if(p.life<=0) return false;
-    var col=p.gold?'255,224,170':'170,232,255';
-    ctx.fillStyle='rgba('+col+','+(0.16*p.life)+')';
-    ctx.beginPath(); ctx.arc(p.x,p.y,p.r*4,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='rgba('+col+','+(0.75*p.life)+')';
-    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
-    return true;
+addEventListener('resize',resize);resize();
+
+/* ---------- state machine ---------- */
+let cur='idleA', nxt=null, mode=0, progT=0, dirY=0;
+let state='idle';               // idle | toAction | action | toIdle | blink
+let trans=null;
+let alignSettle=null;           // post-dissolve align easing tail (trigger side)
+let activeAction=null, idleCur='idleA', idleStandby='idleB';
+let handoff=null;               // {from,to,t0} direct-video opacity crossfade (identical frames)
+let blinkSwap=null;             // {to,t0} GL-mode idle swap after handle overlap
+let glVisible=false, glFade=null; // {t0,from,to,res}
+const stats={transitions:[],frameTimes:[],maxDecoders:0};
+const now=()=>performance.now()/1000;
+function decodersPlaying(){return Object.values(V).filter(v=>!v.paused&&!v.ended).length;}
+function waitSeeked(v,timeout=350){
+  // Quick re-trigger after return: currentTime=0 seek may still be pending;
+  // playing before it lands flashes the action's last frame (e.g. belly).
+  return new Promise(res=>{
+    if(!v.seeking)return res();
+    let done=false;const fin=()=>{if(!done){done=true;res();}};
+    v.addEventListener('seeked',fin,{once:true});
+    setTimeout(fin,timeout);
   });
-  rings=rings.filter(function(r){
-    r.r+=3; r.life-=0.014;
-    if(r.life<=0) return false;
-    ctx.strokeStyle='rgba(190,235,255,'+(0.45*r.life)+')'; ctx.lineWidth=2;
-    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,Math.PI*2); ctx.stroke();
-    ctx.strokeStyle='rgba(190,235,255,'+(0.25*r.life)+')';
-    ctx.beginPath(); ctx.arc(r.x,r.y,r.r*0.7,0,Math.PI*2); ctx.stroke();
-    return true;
+}
+function waitFirstFrame(v,timeout=180){
+  return new Promise(res=>{
+    let done=false;const fin=()=>{if(!done){done=true;res();}};
+    if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(()=>fin());
+    else v.addEventListener('playing',fin,{once:true});
+    setTimeout(fin,timeout);
   });
-  ctx.restore();
-  pollGamepad();
-  checkPending();
-  idleTick();
 }
+function drawGL(){
+  gl.uniform1f(U.uProg,progT);gl.uniform1f(U.uTime,now());
+  gl.uniform1f(U.uMode,mode);gl.uniform1f(U.uDirY,dirY);
+  upload(cur,0);
+  if(nxt)upload(nxt,1); else upload(cur,1);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+/* Raise GL over the identical video frame underneath, 130ms crossfade. */
+function bringUpGL(fromName){
+  cur=fromName; mode=0; progT=0; nxt=null;
+  gl.uniform3f(U.uAlign,1,0,0);
+  drawGL();
+  canvas.style.visibility='visible';
+  return new Promise(res=>{glFade={t0:now(),from:0,to:1,res};glVisible=true;});
+}
+/* Lower GL revealing the identical video frame underneath. */
+function fadeOutGL(){
+  return new Promise(res=>{glFade={t0:now(),from:1,to:0,res:()=>{
+    canvas.style.visibility='hidden';canvas.style.opacity=0;glVisible=false;res();}};});
+}
+function startTransition(to,{dur=0.5,dir=0,align=null,alignDur=null,onDone=null}={}){
+  const from=cur; nxt=to; mode=1; dirY=dir; progT=0;
+  trans={from,to,t0:now(),dur,onDone,alignFrom:align,alignDur:alignDur??(dur+0.7)};
+  stats.transitions.push({from,to,dur,at:now()});
+}
+function finishTransition(){
+  const t=trans; trans=null;
+  // v7 fix: trigger-side align eases over dur+0.7s, longer than the dissolve.
+  // Snapping GL off at dissolve end jumped scale ~1.10->1.0 in one frame
+  // (spout/dive/roll start jump). Keep GL drawing the aligned B frame
+  // (mode=1, prog=1) until align reaches identity, then fade GL out.
+  if(t.alignFrom&&t.alignDur>t.dur){
+    alignSettle={from:t.from,to:t.to,t0:t.t0,dur:t.alignDur,align:t.alignFrom};
+    cur=t.from; nxt=t.to; mode=1; progT=1;
+  }else{cur=t.to; nxt=null; mode=0; progT=0;}
+  if(t.onDone)t.onDone(t.from,t.to);
+}
+function finishAlignSettle(){
+  if(!alignSettle)return;
+  cur=alignSettle.to; nxt=null; mode=0; progT=0; alignSettle=null;
+  gl.uniform3f(U.uAlign,1,0,0);
+}
+function finishHandoff(){
+  if(!handoff)return;
+  const {from,to}=handoff; handoff=null;
+  showLayer(to,1); hideLayer(from);
+  V[from].pause(); V[from].currentTime=0;   // standby pre-positioned at handle start
+  idleCur=to; idleStandby=from;
+}
+async function trigger(name){
+  if(state!=='idle'||trans||glFade)return false;
+  if(handoff)finishHandoff();
+  if(name==='blink')return triggerBlink();
+  const v=V[name]; state='toAction'; activeAction=name; sfx(name); v.playbackRate=1; spoutMasked=false; rollMasked=false;
+  if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
+  else starlight(0,0.85);
+  if(v.currentTime>0.05)v.currentTime=0;
+  await waitSeeked(v);
+  try{await v.play();}catch(e){}
+  await waitFirstFrame(v);
+  await bringUpGL(idleCur);
+  startTransition(name,{dur:(name==='roll'?0.55:0.45),dir:name==='spout'?1:name==='dive'?-1:0,
+    align:ALIGN[name],onDone:async()=>{
+      state='action';
+      showLayer(name,1);                    // action continues as direct video
+      const idle=V[idleCur]; idle.pause(); idle.currentTime=RETURN[name].idleT; hideLayer(idleCur);
+      if(!alignSettle)await fadeOutGL();    // else frame loop fades GL after align settles
+    }});
+  return true;
+}
+async function returnToIdle(){
+  const name=activeAction, idle=V[idleCur], R=RETURN[name];
+  state='toIdle';
+  if(alignSettle)finishAlignSettle();       // safety: never stack GL phases
+  // 星光遮罩在溶解前升起，覆盖切换点（沿鲸身分布，非一排气泡）
+  if(name==='spout')starlight(-1,R.star); else if(name==='dive')starlight(1,R.star);
+  else starlight(0,R.star);
+  // 先升 GL（与下层动作画面相同），再启动已预定位的待机，
+  // 使溶解开始时待机恰在拟合切入点 idleT 附近，无 seek 顿挫。
+  await bringUpGL(name);
+  await waitSeeked(idle);
+  try{await idle.play();}catch(e){}
+  await waitFirstFrame(idle);
+  startTransition(idleCur,{dur:R.dur,align:R.align,alignDur:R.dur,
+    dir:name==='spout'?-1:name==='dive'?1:0,onDone:async()=>{
+    showLayer(idleCur,1);
+    const v=V[name]; v.pause(); v.currentTime=0; v.playbackRate=1; hideLayer(name);
+    activeAction=null;
+    await fadeOutGL();
+    state='idle';
+  }});
+}
+async function triggerBlink(){
+  state='blink'; activeAction='blink'; sfx('blink');
+  sonar(innerWidth*0.62,innerHeight*0.5);
+  sparkle(innerWidth*0.62,innerHeight*0.48,26);
+  const v=V.blink; if(Math.abs(v.currentTime-BLINK_SEG.start)>0.05)v.currentTime=BLINK_SEG.start;
+  try{await v.play();}catch(e){}
+  await waitFirstFrame(v);
+  await bringUpGL(idleCur);
+  nxt='blink'; mode=2; blinkPhase='in'; blinkT0=now();
+  stats.transitions.push({from:cur,to:'blink(mask)',dur:0.35,at:now()});
+  return true;
+}
+let blinkPhase=null,blinkT0=0,holdProg=null,spoutMasked=false,rollMasked=false;
 
-/* ---------- audio ---------- */
-var audioCtx=null, ambientEl=document.getElementById('ambient'), ambientStarted=false;
-(function makeAmbient(){
-  try{
-    var sr=22050,dur=12,n=sr*dur,buf=new Int16Array(n),last=0;
-    for(var i=0;i<n;i++){
-      var white=Math.random()*2-1; last=(last+0.02*white)/1.02;
-      var swell=0.65+0.35*Math.sin(i/sr*Math.PI*2/9)*Math.sin(i/sr*Math.PI*2/5.3+1.7);
-      var fade=Math.min(1,i/(sr*1.5),(n-i)/(sr*1.5));
-      buf[i]=Math.max(-1,Math.min(1,last*3.2*swell))*0.5*fade*32767;
+/* ---------- particles: starlight + quality bubbles (sprites, rAF only while alive) ---------- */
+function makeSprite(size,draw){
+  const c=document.createElement('canvas');c.width=c.height=size;
+  draw(c.getContext('2d'),size);return c;
+}
+function starSprite(rgb){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2;
+    let gr=g.createRadialGradient(c,c,0,c,c,c);
+    gr.addColorStop(0,`rgba(${rgb},0.85)`);gr.addColorStop(0.18,`rgba(${rgb},0.35)`);
+    gr.addColorStop(0.5,`rgba(${rgb},0.08)`);gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.fillRect(0,0,s,s);
+    // 4-point flare
+    for(const rot of [0,Math.PI/2]){
+      g.save();g.translate(c,c);g.rotate(rot);
+      const lg=g.createLinearGradient(-c,0,c,0);
+      lg.addColorStop(0,`rgba(${rgb},0)`);lg.addColorStop(0.5,`rgba(255,255,255,0.75)`);
+      lg.addColorStop(1,`rgba(${rgb},0)`);
+      g.fillStyle=lg;g.beginPath();
+      g.moveTo(-c,0);g.quadraticCurveTo(0,-s*0.022,c,0);g.quadraticCurveTo(0,s*0.022,-c,0);g.fill();
+      g.restore();
     }
-    var wav=new DataView(new ArrayBuffer(44+n*2));
-    function wstr(o,s){for(var k=0;k<s.length;k++)wav.setUint8(o+k,s.charCodeAt(k));}
-    wstr(0,'RIFF');wav.setUint32(4,36+n*2,true);wstr(8,'WAVEfmt ');
-    wav.setUint32(16,16,true);wav.setUint16(20,1,true);wav.setUint16(22,1,true);
-    wav.setUint32(24,sr,true);wav.setUint32(28,sr*2,true);wav.setUint16(32,2,true);wav.setUint16(34,16,true);
-    wstr(36,'data');wav.setUint32(40,n*2,true);
-    for(var j=0;j<n;j++) wav.setInt16(44+j*2,buf[j],true);
-    ambientEl.src=URL.createObjectURL(new Blob([wav.buffer],{type:'audio/wav'}));
-    ambientEl.volume=0.5;
-  }catch(e){}
-})();
-function startAmbient(){
-  if(ambientStarted||muted) return;
-  ambientStarted=true;
-  var p=ambientEl.play(); if(p&&p.catch) p.catch(function(){ambientStarted=false;});
+    gr=g.createRadialGradient(c,c,0,c,c,s*0.09);
+    gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.beginPath();g.arc(c,c,s*0.09,0,7);g.fill();
+  });
 }
-function tone(kind){
-  if(muted) return;
-  try{
-    if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
-    if(audioCtx.state==='suspended') audioCtx.resume();
-    var t=audioCtx.currentTime;
-    if(kind==='song'){
-      var o=audioCtx.createOscillator(),g=audioCtx.createGain(),f=audioCtx.createBiquadFilter();
-      o.type='sine'; var base=247*(0.94+Math.random()*0.12);
-      o.frequency.setValueAtTime(base,t);
-      o.frequency.exponentialRampToValueAtTime(base*1.5,t+0.7);
-      o.frequency.exponentialRampToValueAtTime(base*0.82,t+1.6);
-      f.type='lowpass'; f.frequency.value=900;
-      g.gain.setValueAtTime(0.0001,t);
-      g.gain.exponentialRampToValueAtTime(0.14,t+0.35);
-      g.gain.exponentialRampToValueAtTime(0.0001,t+1.9);
-      o.connect(f);f.connect(g);g.connect(audioCtx.destination); o.start(t);o.stop(t+2);
-    }else if(kind==='chime'){
-      [880,1174.7,1568].forEach(function(fr,i){
-        var o2=audioCtx.createOscillator(),g2=audioCtx.createGain();
-        o2.type='sine'; o2.frequency.value=fr;
-        g2.gain.setValueAtTime(0.0001,t+i*0.14);
-        g2.gain.exponentialRampToValueAtTime(0.09,t+i*0.14+0.05);
-        g2.gain.exponentialRampToValueAtTime(0.0001,t+i*0.14+1.4);
-        o2.connect(g2);g2.connect(audioCtx.destination); o2.start(t+i*0.14);o2.stop(t+i*0.14+1.5);
-      });
-    }else if(kind==='splash'){
-      var len=audioCtx.sampleRate*0.8, buf=audioCtx.createBuffer(1,len,audioCtx.sampleRate), d=buf.getChannelData(0);
-      for(var i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,1.5);
-      var src=audioCtx.createBufferSource(); src.buffer=buf;
-      var f2=audioCtx.createBiquadFilter(); f2.type='bandpass'; f2.frequency.value=1300; f2.Q.value=0.6;
-      var g3=audioCtx.createGain(); g3.gain.value=0.18;
-      src.connect(f2);f2.connect(g3);g3.connect(audioCtx.destination); src.start(t);
+function bubbleSprite(soft){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2,r=s*0.42;
+    // body: faint refraction tint, brighter at lower rim (bounce light)
+    let gr=g.createRadialGradient(c-r*0.3,c-r*0.35,r*0.1,c,c,r);
+    gr.addColorStop(0,'rgba(190,235,255,0.03)');
+    gr.addColorStop(0.75,'rgba(160,220,255,0.05)');
+    gr.addColorStop(0.95,'rgba(200,245,255,0.20)');
+    gr.addColorStop(1,'rgba(220,250,255,0.32)');
+    g.fillStyle=gr;g.beginPath();g.arc(c,c,r,0,7);g.fill();
+    // rim ring with iridescent tint variation
+    g.lineWidth=soft?5:2.2;
+    const rg=g.createLinearGradient(c-r,c-r,c+r,c+r);
+    rg.addColorStop(0,'rgba(255,255,255,0.85)');
+    rg.addColorStop(0.35,'rgba(170,230,255,0.35)');
+    rg.addColorStop(0.65,'rgba(255,215,170,0.30)');
+    rg.addColorStop(1,'rgba(190,240,255,0.70)');
+    g.strokeStyle=rg;g.beginPath();g.arc(c,c,r-g.lineWidth/2,0,7);g.stroke();
+    if(!soft){
+      // specular highlight: soft dot + arc
+      gr=g.createRadialGradient(c-r*0.42,c-r*0.48,0,c-r*0.42,c-r*0.48,r*0.34);
+      gr.addColorStop(0,'rgba(255,255,255,0.95)');gr.addColorStop(1,'rgba(255,255,255,0)');
+      g.fillStyle=gr;g.beginPath();g.arc(c-r*0.42,c-r*0.48,r*0.34,0,7);g.fill();
+      g.strokeStyle='rgba(255,255,255,0.55)';g.lineWidth=2.6;g.lineCap='round';
+      g.beginPath();g.arc(c,c,r*0.78,Math.PI*1.05,Math.PI*1.45);g.stroke();
+      // lower bounce crescent
+      g.strokeStyle='rgba(190,240,255,0.40)';g.lineWidth=2;
+      g.beginPath();g.arc(c,c,r*0.82,Math.PI*0.15,Math.PI*0.55);g.stroke();
     }
-  }catch(e){}
+  });
 }
-
-/* ---------- actions ---------- */
-function actBlink(x,y){ rings.push({x:x,y:y,r:8,life:1}); tone('song'); playClip('blink'); }
-function actSpout(){ tone('splash'); deepMode=false; saveState(); playClip('spout'); }
-function actDive(){ tone('song'); deepMode=true; saveState(); playClip('dive'); }
-function actRoll(x,y){
-  tone('chime');
-  burst(x||W/2,y||H/2,70,true);
-  if(!playClip('roll')){ /* clip not ready yet: star burst only */ }
-}
-
-/* ---------- gesture arbiter ---------- */
-var stage=document.getElementById('stage');
-var pointers={},downInfo=null,lastTap=null,tapTimer=null,cancelled=false;
-stage.addEventListener('pointerdown',function(e){
-  pointers[e.pointerId]={x:e.clientX,y:e.clientY};
-  if(Object.keys(pointers).length>=2){ cancelled=true; downInfo=null; touchPt=null; return; }
-  cancelled=false;
-  touchPt={x:e.clientX,y:e.clientY};
-  downInfo={x:e.clientX,y:e.clientY,t:performance.now(),moved:false};
-  burst(e.clientX,e.clientY,10,false);
-  wakeUI(); startAmbient();
-});
-stage.addEventListener('pointermove',function(e){
-  if(cancelled||!pointers[e.pointerId]) return;
-  pointers[e.pointerId]={x:e.clientX,y:e.clientY};
-  touchPt={x:e.clientX,y:e.clientY};
-  if(downInfo&&Math.hypot(e.clientX-downInfo.x,e.clientY-downInfo.y)>15) downInfo.moved=true;
-  burst(e.clientX,e.clientY,2,false);
-});
-function endPointer(e){
-  var was=pointers[e.pointerId];
-  delete pointers[e.pointerId];
-  if(!Object.keys(pointers).length){ touchPt=null; cancelled=false; }
-  if(cancelled||!downInfo||!was){ downInfo=null; return; }
-  var dx=e.clientX-downInfo.x, dy=e.clientY-downInfo.y, dt=performance.now()-downInfo.t;
-  var vertical=Math.abs(dy)>H*0.15&&Math.abs(dy)>Math.abs(dx)*1.6;
-  if(vertical&&dy<0) actSpout();
-  else if(vertical&&dy>0) actDive();
-  else if(!downInfo.moved&&dt<500){
-    var now=performance.now();
-    if(lastTap&&now-lastTap.t<280&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<90){
-      clearTimeout(tapTimer); lastTap=null; actRoll(e.clientX,e.clientY);
-    }else{
-      lastTap={x:e.clientX,y:e.clientY,t:now};
-      var tx=e.clientX,ty=e.clientY;
-      tapTimer=setTimeout(function(){ lastTap=null; actBlink(tx,ty); },280);
+const SPR={starGold:starSprite('255,205,120'),starCyan:starSprite('150,230,255'),
+           bubble:bubbleSprite(false),bubbleSoft:bubbleSprite(true)};
+let parts=[],fxRunning=false;
+const fxNow=()=>STILL?1000:now();
+function gauss(){return (Math.random()+Math.random()+Math.random()-1.5)/1.5;}
+function fxLoop(){
+  fctx.clearRect(0,0,innerWidth,innerHeight);
+  const t=fxNow();
+  parts=parts.filter(p=>t-p.t0<p.life);
+  for(const p of parts){
+    const k=(t-p.t0)/p.life; if(k<0||k>=1)continue;
+    const env=Math.sin(Math.min(k,1)*Math.PI);
+    if(p.kind==='star'){
+      const age=t-p.t0;
+      const x=p.x+p.vx*age+Math.sin(t*p.wob+p.ph)*6, y=p.y+p.vy*age;
+      const tw=0.55+0.45*Math.sin(t*p.tw+p.ph*3);
+      const s=p.r*2*(0.8+0.35*env);
+      fctx.globalAlpha=Math.min(1,env*tw*p.a);
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='bubble'){
+      const age=t-p.t0;
+      const x=p.x+Math.sin(t*p.wob+p.ph)*10, y=p.y+p.vy*age;
+      const s=p.r*2*(0.85+0.3*k);
+      fctx.globalAlpha=env*p.a;
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='ring'){
+      const r=20+k*Math.min(innerWidth,innerHeight)*0.55;
+      fctx.globalAlpha=(1-k)*0.26;
+      fctx.beginPath();fctx.arc(p.x,p.y,r,0,7);
+      fctx.strokeStyle='rgba(170,235,255,1)';fctx.lineWidth=2.5*(1-k)+0.5;fctx.stroke();
     }
   }
-  downInfo=null;
+  fctx.globalAlpha=1;
+  if(parts.length){requestAnimationFrame(fxLoop);}
+  else{fxRunning=false;fctx.clearRect(0,0,innerWidth,innerHeight);}
 }
-stage.addEventListener('pointerup',endPointer);
-stage.addEventListener('pointercancel',endPointer);
-
-/* ---------- corner UI ---------- */
-var cornerBar=document.getElementById('cornerBar'),uiTimer=null;
-function wakeUI(){
-  cornerBar.classList.remove('faded');
-  clearTimeout(uiTimer);
-  uiTimer=setTimeout(function(){cornerBar.classList.add('faded');},3500);
-}
-wakeUI();
-var muteBtn=document.getElementById('muteBtn');
-function paintMute(){ muteBtn.textContent=muted?'✕':'♪'; muteBtn.style.opacity=muted?'0.55':'1'; }
-paintMute();
-muteBtn.addEventListener('click',function(){
-  muted=!muted; saveState(); paintMute(); wakeUI();
-  if(muted) ambientEl.pause(); else { ambientStarted=false; startAmbient(); }
-});
-var fsBtn=document.getElementById('fsBtn'),toastEl=document.getElementById('toast'),toastTimer=null;
-function toast(msg){
-  toastEl.textContent=msg; toastEl.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer=setTimeout(function(){toastEl.classList.remove('show');},2400);
-}
-document.addEventListener('fullscreenchange',function(){ fsBtn.textContent=document.fullscreenElement?'⤢':'⛶'; });
-fsBtn.addEventListener('click',function(){
-  wakeUI();
-  if(document.fullscreenElement){ document.exitFullscreen(); return; }
-  var el=document.documentElement,req=el.requestFullscreen||el.webkitRequestFullscreen;
-  if(!req){ toast('当前浏览器不支持全屏，仍可直接互动'); return; }
-  try{ var r=req.call(el); if(r&&r.catch) r.catch(function(){toast('全屏被拒绝，仍可在当前画面互动');}); }
-  catch(e){ toast('全屏被拒绝，仍可在当前画面互动'); }
-});
-
-/* ---------- light / dark ---------- */
-var schemeMQ=window.matchMedia('(prefers-color-scheme: dark)');
-function applyScheme(){
-  document.body.style.background=schemeMQ.matches?'#04101f':'#0a2a4a';
-}
-applyScheme();
-if(schemeMQ.addEventListener) schemeMQ.addEventListener('change',applyScheme);
-
-/* ---------- gamepad ---------- */
-var padPrev=[],padWarned=false;
-window.addEventListener('gamepadconnected',function(e){
-  if(e.gamepad&&e.gamepad.mapping!=='standard'&&!padWarned){ padWarned=true; toast('该手柄可能不受支持'); }
-});
-function pollGamepad(){
-  var pads=navigator.getGamepads?navigator.getGamepads():[],gp=null;
-  for(var i=0;i<pads.length;i++){ if(pads[i]&&pads[i].connected){ gp=pads[i]; break; } }
-  if(!gp) return;
-  var ax=gp.axes[0]||0,ay=gp.axes[1]||0;
-  if(Math.abs(ax)>0.16||Math.abs(ay)>0.16){
-    var px=(touchPt?touchPt.x:W/2)+ax*16, py=(touchPt?touchPt.y:H/2)+ay*16;
-    px=Math.max(10,Math.min(W-10,px)); py=Math.max(10,Math.min(H-10,py));
-    touchPt={x:px,y:py}; burst(px,py,2,false);
+function fxKick(){if(!fxRunning){fxRunning=true;requestAnimationFrame(fxLoop);}}
+/* Dreamy masking: golden-cyan starlight + a few quality bubbles, spread along the
+   whale's body band (not a uniform curtain), staggered so coverage peaks at the switch. */
+function starlight(dir,strength=1){
+  const W=innerWidth,H=innerHeight,t0=fxNow()-(STILL?0.5:0);
+  const nStar=Math.round(140*strength), nBub=Math.round(46*strength);
+  for(let i=0;i<nStar;i++){
+    const depth=Math.random();                 // 0 far .. 1 near
+    parts.push({kind:'star',spr:Math.random()<0.45?SPR.starGold:SPR.starCyan,
+      t0:t0+Math.random()*0.35,life:1.1+Math.random()*0.9,
+      x:W*0.5+gauss()*W*0.40, y:H*0.48+gauss()*H*0.24,
+      vx:gauss()*14, vy:dir===0?gauss()*12:dir*-(26+Math.random()*46)*(0.5+depth),
+      r:7+depth*20+Math.random()*6, a:0.5+depth*0.55,
+      tw:2.2+Math.random()*3.4, wob:0.7+Math.random()*1.2, ph:Math.random()*7});
   }
-  var map={0:function(){actBlink(W/2,H/2);},3:actSpout,1:actDive,2:function(){actRoll(W/2,H/2);}};
-  Object.keys(map).forEach(function(b){
-    var pressed=gp.buttons[b]&&gp.buttons[b].pressed;
-    if(pressed&&!padPrev[b]) map[b]();
-    padPrev[b]=pressed;
-  });
+  for(let i=0;i<nBub;i++){
+    const depth=Math.random();
+    const big=depth>0.82;
+    parts.push({kind:'bubble',spr:big?SPR.bubbleSoft:SPR.bubble,
+      t0:t0+Math.random()*0.3,life:1.2+Math.random()*0.7,
+      x:W*0.5+gauss()*W*0.38, y:H*0.5+gauss()*H*0.26+(dir>0?H*0.10:dir<0?-H*0.10:0),
+      vy:dir===0?-(18+Math.random()*26):dir*-(H*(0.16+Math.random()*0.20))*(0.6+depth*0.7),
+      r:big?22+Math.random()*18:4+depth*11, a:big?0.42:0.65+depth*0.35,
+      wob:1.2+Math.random()*2.2, ph:Math.random()*7});
+  }
+  fxKick();
+}
+function sparkle(x,y,n){
+  const t0=fxNow()-(STILL?0.5:0);
+  for(let i=0;i<n;i++){
+    const a=Math.random()*7,s=16+Math.random()*70;
+    parts.push({kind:'star',spr:Math.random()<0.5?SPR.starGold:SPR.starCyan,
+      t0:t0+Math.random()*0.18,life:0.9+Math.random()*0.8,x,y,
+      vx:Math.cos(a)*s,vy:Math.sin(a)*s-14,r:4+Math.random()*10,a:0.5+Math.random()*0.5,
+      tw:2.5+Math.random()*3,wob:1,ph:Math.random()*7});
+  }
+  fxKick();
+}
+function sonar(x,y){const t0=fxNow()-(STILL?0.5:0);
+  for(let i=0;i<3;i++)parts.push({kind:'ring',t0:t0+i*0.22,life:1.6,x,y});fxKick();}
+function plankton(x,y){
+  const t0=fxNow();
+  for(let i=0;i<2;i++)parts.push({kind:'star',spr:Math.random()<0.4?SPR.starGold:SPR.starCyan,
+    t0,life:1.2+Math.random()*0.8,
+    x:x+(Math.random()-0.5)*34,y:y+(Math.random()-0.5)*34,
+    vx:(Math.random()-0.5)*20,vy:-8-Math.random()*16,
+    r:3.5+Math.random()*6,a:0.45+Math.random()*0.4,tw:2.5+Math.random()*3,wob:1,ph:Math.random()*7});
+  fxKick();
 }
 
-/* ---------- lifecycle ---------- */
-document.addEventListener('visibilitychange',function(){
+
+/* ================= formal additions: settings / audio / gamepad =================
+   Visual + transition core above is the verified v7 build, unchanged.
+   Continuous ambient audio is carried by an <audio> element (car-browser
+   unified pause/resume); the loop is synthesized at runtime, no external
+   files. One-shot interaction sounds are WebAudio synthesis. */
+const SETTINGS_KEY='jingluo.settings.v1', NICK_KEY='jingluo.nickname';
+const settings={volume:0.8,muted:false,ambient:true};
+try{Object.assign(settings,JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}'));}catch(e){}
+function saveSettings(){try{localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));}catch(e){}}
+let nickname='';
+try{nickname=localStorage.getItem(NICK_KEY)||'';}catch(e){}
+const nickParam=params.get('nickname');
+if(nickParam){nickname=nickParam.slice(0,24);
+  try{localStorage.setItem(NICK_KEY,nickname);}catch(e){}}
+
+const $=id=>document.getElementById(id);
+const panel=$('panel'),settingsBtn=$('settingsBtn'),panelStatus=$('panelStatus');
+let dimTimer=null;
+function wakeSettingsBtn(){settingsBtn.classList.remove('dim');
+  clearTimeout(dimTimer);dimTimer=setTimeout(()=>settingsBtn.classList.add('dim'),4000);}
+wakeSettingsBtn();
+function refreshPanel(){
+  $('nickname').value=nickname;
+  $('creatorLine').textContent=nickname?('创作者：'+nickname):'创作者：待填写（请填写理想社区昵称）';
+  $('vol').value=Math.round(settings.volume*100);
+  const m=$('muteBtn');m.textContent=settings.muted?'开':'关';m.setAttribute('aria-pressed',settings.muted);
+  const a=$('ambBtn');a.textContent=settings.ambient?'开':'关';a.setAttribute('aria-pressed',settings.ambient);
+  $('fsBtn').textContent=document.fullscreenElement?'退出全屏':'全屏';
+}
+function openPanel(){refreshPanel();panel.classList.add('open');wakeSettingsBtn();}
+function closePanel(){panel.classList.remove('open');wakeSettingsBtn();}
+settingsBtn.addEventListener('click',e=>{e.stopPropagation();
+  panel.classList.contains('open')?closePanel():openPanel();});
+$('panelClose').addEventListener('click',closePanel);
+for(const el of [panel,settingsBtn])
+  for(const ev of ['pointerdown','pointermove','pointerup','touchstart'])
+    el.addEventListener(ev,e=>e.stopPropagation(),{passive:true});
+$('nickname').addEventListener('input',e=>{nickname=e.target.value.trim().slice(0,24);
+  try{localStorage.setItem(NICK_KEY,nickname);}catch(err){}
+  $('creatorLine').textContent=nickname?('创作者：'+nickname):'创作者：待填写（请填写理想社区昵称）';});
+$('vol').addEventListener('input',e=>{settings.volume=e.target.value/100;
+  if(settings.volume>0)settings.muted=false;saveSettings();applyAudioLevels();refreshPanel();});
+$('muteBtn').addEventListener('click',()=>{settings.muted=!settings.muted;
+  saveSettings();applyAudioLevels();refreshPanel();});
+$('ambBtn').addEventListener('click',()=>{settings.ambient=!settings.ambient;
+  saveSettings();applyAudioLevels();refreshPanel();});
+$('fsBtn').addEventListener('click',async()=>{
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+    panelStatus.textContent='';
+  }catch(e){panelStatus.textContent='全屏未能开启，可在当前区域继续观看。';}
+  refreshPanel();});
+document.addEventListener('fullscreenchange',()=>{refreshPanel();resize();});
+addEventListener('orientationchange',()=>setTimeout(resize,120));
+if(window.visualViewport)visualViewport.addEventListener('resize',resize);
+
+/* ---- audio engine ---- */
+let AC=null,masterGain=null,ambientReady=false,ambientBuilding=false,audioStarted=false;
+const ambientEl=$('ambient');
+function ensureAudio(){
+  if(AC){if(AC.state==='suspended'&&!document.hidden)AC.resume().catch(()=>{});return;}
+  const Ctx=window.AudioContext||window.webkitAudioContext; if(!Ctx)return;
+  AC=new Ctx();
+  const comp=AC.createDynamicsCompressor();
+  comp.threshold.value=-24;comp.ratio.value=6;comp.connect(AC.destination);
+  masterGain=AC.createGain();masterGain.connect(comp);
+  applyAudioLevels();buildAmbientLoop();
+}
+function applyAudioLevels(){
+  const v=settings.muted?0:settings.volume;
+  if(masterGain&&AC)masterGain.gain.setTargetAtTime(v*0.9,AC.currentTime,0.08);
+  ambientEl.volume=Math.min(1,v*0.55);
+  if(audioStarted){
+    if(settings.ambient&&!settings.muted&&ambientReady&&ambientEl.paused&&!document.hidden)
+      ambientEl.play().catch(()=>{});
+    if((!settings.ambient||settings.muted)&&!ambientEl.paused)ambientEl.pause();
+  }
+}
+/* Render a seamless deep-sea ambient loop offline -> WAV blob -> <audio loop>.
+   Brown-noise swell through a lowpass, slow LFO, faint sub sine; ends crossfaded. */
+async function buildAmbientLoop(){
+  if(ambientBuilding||ambientReady)return;ambientBuilding=true;
+  try{
+    const sr=22050,dur=26,loopDur=24;
+    const off=new OfflineAudioContext(1,sr*dur,sr);
+    const len=sr*dur,buf=off.createBuffer(1,len,sr),d=buf.getChannelData(0);
+    let last=0;
+    for(let i=0;i<len;i++){const w=Math.random()*2-1;
+      last=(last+0.02*w)/1.02;d[i]=last*3.2;}
+    const src=off.createBufferSource();src.buffer=buf;
+    const lp=off.createBiquadFilter();lp.type='lowpass';lp.frequency.value=420;lp.Q.value=0.4;
+    const g=off.createGain();g.gain.value=0.5;
+    const lfo=off.createOscillator();lfo.frequency.value=0.07;
+    const lfoG=off.createGain();lfoG.gain.value=0.20;
+    lfo.connect(lfoG);lfoG.connect(g.gain);
+    const lfo2=off.createOscillator();lfo2.frequency.value=0.045;
+    const lfo2G=off.createGain();lfo2G.gain.value=140;
+    lfo2.connect(lfo2G);lfo2G.connect(lp.frequency);
+    const sub=off.createOscillator();sub.frequency.value=52;
+    const subG=off.createGain();subG.gain.value=0.05;
+    const subLfo=off.createOscillator();subLfo.frequency.value=0.09;
+    const subLfoG=off.createGain();subLfoG.gain.value=0.025;
+    subLfo.connect(subLfoG);subLfoG.connect(subG.gain);
+    src.connect(lp);lp.connect(g);g.connect(off.destination);
+    sub.connect(subG);subG.connect(off.destination);
+    src.start();lfo.start();lfo2.start();sub.start();subLfo.start();
+    const rendered=await off.startRendering();
+    const rd=rendered.getChannelData(0),loopLen=sr*loopDur,fade=sr*2;
+    const out=new Float32Array(loopLen);
+    for(let i=0;i<loopLen;i++)out[i]=rd[i];
+    for(let i=0;i<fade;i++){const k=i/fade; // crossfade tail into head
+      out[i]=rd[loopLen+i]*(1-k)+rd[i]*k;}
+    let peak=0;for(const s of out)peak=Math.max(peak,Math.abs(s));
+    const norm=peak>0?0.72/peak:1;
+    const wav=new ArrayBuffer(44+loopLen*2),dv=new DataView(wav);
+    const wstr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+    wstr(0,'RIFF');dv.setUint32(4,36+loopLen*2,true);wstr(8,'WAVEfmt ');
+    dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+    dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+    dv.setUint16(34,16,true);wstr(36,'data');dv.setUint32(40,loopLen*2,true);
+    for(let i=0;i<loopLen;i++)
+      dv.setInt16(44+i*2,Math.max(-1,Math.min(1,out[i]*norm))*32767,true);
+    ambientEl.src=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+    ambientReady=true;applyAudioLevels();
+  }catch(e){/* ambient is decorative; silence is an acceptable fallback */}
+  ambientBuilding=false;
+}
+function startAudioOnce(){
+  ensureAudio();
+  if(!audioStarted){audioStarted=true;applyAudioLevels();}
+}
+addEventListener('pointerdown',startAudioOnce,{capture:true});
+addEventListener('keydown',startAudioOnce,{capture:true});
+
+/* one-shot synthesized interaction sounds (gentle levels) */
+function tone(f0,f1,dur,type='sine',peak=0.16,delay=0,vib=0){
+  if(!AC||settings.muted)return;
+  const t=AC.currentTime+delay,o=AC.createOscillator(),g=AC.createGain();
+  o.type=type;o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(f1,1),t+dur);
+  if(vib){const l=AC.createOscillator(),lg=AC.createGain();
+    l.frequency.value=5.2;lg.gain.value=vib;l.connect(lg);lg.connect(o.frequency);
+    l.start(t);l.stop(t+dur);}
+  g.gain.setValueAtTime(0,t);
+  g.gain.linearRampToValueAtTime(peak,t+Math.min(0.18,dur*0.3));
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g);g.connect(masterGain);o.start(t);o.stop(t+dur+0.05);
+}
+function noiseBurst(dur,fFrom,fTo,peak=0.12,delay=0,type='bandpass'){
+  if(!AC||settings.muted)return;
+  const t=AC.currentTime+delay,len=Math.ceil(AC.sampleRate*dur);
+  const buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+  const src=AC.createBufferSource();src.buffer=buf;
+  const f=AC.createBiquadFilter();f.type=type;f.Q.value=0.9;
+  f.frequency.setValueAtTime(fFrom,t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(fTo,20),t+dur);
+  const g=AC.createGain();
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+dur*0.25);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(f);f.connect(g);g.connect(masterGain);src.start(t);
+}
+function sfx(name){
+  try{
+    if(!AC||settings.muted)return;
+    if(name==='blink'){            // whale-song resonance
+      tone(392,587,1.7,'sine',0.15,0,7);tone(784,1046,1.4,'sine',0.045,0.08,9);
+      tone(587,440,1.5,'sine',0.07,0.75,6);
+    }else if(name==='spout'){      // surfacing splash + droplets
+      noiseBurst(0.9,500,2400,0.13,0.25);
+      for(let i=0;i<6;i++)tone(1400+Math.random()*900,900,0.16,'sine',0.022,0.7+Math.random()*0.7);
+      tone(330,494,1.1,'sine',0.05,0.3,5);
+    }else if(name==='dive'){       // descending shimmer
+      noiseBurst(1.4,1600,300,0.07,0,'lowpass');
+      [880,740,587,440].forEach((f,i)=>tone(f,f*0.94,0.9,'sine',0.05,i*0.22,4));
+    }else if(name==='roll'){       // starlight chime
+      [1046,1318,1568,2093].forEach((f,i)=>tone(f,f,1.3,'sine',0.05,0.5+i*0.34));
+      tone(523,659,1.8,'sine',0.06,0.2,5);
+    }
+  }catch(e){}
+}
+
+/* ---- pause/resume with page visibility (state machine untouched) ---- */
+let hiddenPlaying=[];
+document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
-    running=false; idleEls.forEach(function(v){v.pause();}); Object.keys(clipEls).forEach(function(k){clipEls[k].pause();}); ambientEl.pause(); saveState();
-    if(audioCtx) audioCtx.suspend();
-  }else if(!running){
-    running=true; requestAnimationFrame(frame);
-    vIdle.play().catch(function(){});
-    if(busy) Object.keys(clipEls).forEach(function(k){ if(clipEls[k].classList.contains('on')) clipEls[k].play().catch(function(){}); });
-    if(!muted&&ambientStarted) ambientEl.play().catch(function(){});
+    hiddenPlaying=Object.entries(V).filter(([,v])=>!v.paused&&!v.ended).map(([n])=>n);
+    for(const n of hiddenPlaying)V[n].pause();
+    if(!ambientEl.paused)ambientEl.pause();
+    if(AC&&AC.state==='running')AC.suspend().catch(()=>{});
+  }else{
+    for(const n of hiddenPlaying)V[n].play().catch(()=>{});
+    hiddenPlaying=[];
+    if(AC&&audioStarted)AC.resume().catch(()=>{});
+    applyAudioLevels();
   }
 });
-window.addEventListener('pagehide',function(){ ambientEl.pause(); saveState(); });
 
-/* settings */
-var mask=document.getElementById('setMask'),creator=document.getElementById('creatorName');
-try{ creator.value=localStorage.getItem('jingluo:creator')||''; }catch(e){}
-document.getElementById('setDot').addEventListener('click',function(){ mask.classList.add('open'); });
-document.getElementById('setClose').addEventListener('click',function(){
-  try{ localStorage.setItem('jingluo:creator',creator.value.trim()); }catch(e){}
-  mask.classList.remove('open');
+/* ---- keyboard fallback ---- */
+addEventListener('keydown',e=>{
+  if(e.target&&e.target.tagName==='INPUT'&&e.target.type==='text')return;
+  const k=e.key;
+  if(k==='Escape'){closePanel();return;}
+  if(k===' '||k==='Enter'){e.preventDefault();trigger('blink');}
+  else if(k==='ArrowUp'||k==='w'||k==='W'){e.preventDefault();trigger('spout');}
+  else if(k==='ArrowDown'||k==='s'||k==='S'){e.preventDefault();trigger('dive');}
+  else if(k==='r'||k==='R'||k==='b'||k==='B')trigger('roll');
+  else if(k==='m'||k==='M'){settings.muted=!settings.muted;saveSettings();applyAudioLevels();refreshPanel();}
+  else if(k==='f'||k==='F')$('fsBtn').click();
 });
-mask.addEventListener('pointerdown',function(e){ if(e.target===mask) mask.classList.remove('open'); });
 
-resize();
-requestAnimationFrame(frame);
+/* ---- gamepad (rear-seat): A blink / B roll / X dive / Y spout, d-pad up/down,
+        left stick stirs plankton glow ---- */
+let padPrev=[],padGlow={x:0.5,y:0.5};
+addEventListener('gamepadconnected',e=>{
+  $('padStatus').textContent='已连接';startAudioOnce();});
+addEventListener('gamepaddisconnected',()=>{$('padStatus').textContent='未连接';padPrev=[];});
+const PAD_MAP={0:'blink',1:'roll',2:'dive',3:'spout',12:'spout',13:'dive'};
+function pollGamepad(){
+  const pads=navigator.getGamepads?navigator.getGamepads():[];
+  let pad=null;for(const p of pads)if(p&&p.connected){pad=p;break;}
+  if(!pad)return;
+  pad.buttons.forEach((b,i)=>{
+    const down=b.pressed||b.value>0.5;
+    if(down&&!padPrev[i]&&PAD_MAP[i]){startAudioOnce();trigger(PAD_MAP[i]);}
+    padPrev[i]=down;
+  });
+  const ax=pad.axes[0]||0,ay=pad.axes[1]||0;
+  if(Math.hypot(ax,ay)>0.22){
+    padGlow.x=Math.min(0.97,Math.max(0.03,padGlow.x+ax*0.012));
+    padGlow.y=Math.min(0.94,Math.max(0.06,padGlow.y+ay*0.012));
+    plankton(padGlow.x*innerWidth,padGlow.y*innerHeight);
+  }
+}
+window.__formal={settings:()=>({...settings,nickname}),
+  audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
+    ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),
+  openPanel,closePanel,sfx};
+
+/* ---------- gestures ---------- */
+let pDown=null,lastTap=0,tapTimer=null;
+addEventListener('pointerdown',e=>{wakeSettingsBtn();if(e.target.closest&&e.target.closest('#panel,#settingsBtn'))return;pDown={x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
+addEventListener('pointermove',e=>{if(pDown)plankton(e.clientX,e.clientY);});
+addEventListener('pointerup',e=>{
+  if(e.target.closest&&e.target.closest('#panel,#settingsBtn')){pDown=null;return;}
+  if(!pDown)return;
+  const dx=e.clientX-pDown.x,dy=e.clientY-pDown.y,dt=now()-pDown.t;pDown=null;
+  if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&dt<0.6){
+    trigger(dy<0?'spout':'dive');return;
+  }
+  if(Math.hypot(dx,dy)<14&&dt<0.35){
+    const t=now();
+    if(t-lastTap<0.32){clearTimeout(tapTimer);lastTap=0;trigger('roll');}
+    else{lastTap=t;sparkle(e.clientX,e.clientY,18);
+      tapTimer=setTimeout(()=>{trigger('blink');},300);}
+  }
+});
+
+/* ---------- main loop ---------- */
+let lastT=performance.now(),fpsEMA=60;
+function frame(){
+  requestAnimationFrame(frame);
+  const tms=performance.now(),dt=tms-lastT;lastT=tms;
+  if(dt>0){fpsEMA=fpsEMA*0.95+(1000/Math.min(dt,250))*0.05;
+    if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
+  stats.maxDecoders=Math.max(stats.maxDecoders,decodersPlaying());
+  pollGamepad();
+
+  // idle handoff (direct-video mode): standby frames identical during handle overlap
+  if(state==='idle'&&!trans&&!handoff&&!glVisible){
+    const v=V[idleCur];
+    if(v.currentTime>=IDLE_HANDOFF_T){
+      const to=idleStandby;
+      V[to].currentTime=0; V[to].play().catch(()=>{});
+      showLayer(to,0);
+      handoff={from:idleCur,to,t0:now()};
+    }
+  }
+  if(handoff){
+    const k=Math.min((now()-handoff.t0)/0.45,1);
+    V[handoff.to].style.opacity=k; V[handoff.from].style.opacity=1-k;
+    if(k>=1)finishHandoff();
+  }
+  // action end -> return
+  if(state==='action'&&activeAction){
+    const v=V[activeAction];
+    // tail speed ramp: dive eases toward cruise speed before return dissolve
+    // (roll v5 asset already slow-mos into the belly peak; no player ramp)
+    if(v.duration&&activeAction==='dive'){
+      const tEnd=v.duration-RETURN[activeAction].startBeforeEnd;
+      const k=Math.min(Math.max((v.currentTime-(tEnd-1.6))/1.6,0),1);
+      v.playbackRate=1-0.38*(k*k*(3-2*k));
+    }
+    // roll belly-peak starlight: masks the melt back to cruise (no un-roll shown)
+    if(activeAction==='roll'&&!rollMasked&&v.currentTime>=4.2){
+      rollMasked=true; starlight(0,0.75);
+    }
+    // spout asset repair zone (jump-cut dissolve 7.0-7.5s): starlight burst masks it
+    if(activeAction==='spout'&&!spoutMasked&&v.currentTime>=6.88){
+      spoutMasked=true; starlight(1,1.15);
+    }
+    if(v.duration&&v.currentTime>=v.duration-RETURN[activeAction].startBeforeEnd)returnToIdle();
+  }
+  // blink mask envelope + idle swap inside GL via handle overlap
+  if(state==='blink'){
+    const iv=V[idleCur];
+    if(!blinkSwap&&iv.currentTime>=IDLE_HANDOFF_T&&!iv.paused){
+      V[idleStandby].currentTime=0;V[idleStandby].play().catch(()=>{});
+      blinkSwap={to:idleStandby,t0:now()};
+    }
+    if(blinkSwap&&now()-blinkSwap.t0>=0.12){
+      const old=idleCur;idleCur=blinkSwap.to;idleStandby=old;cur=idleCur;
+      V[old].pause();V[old].currentTime=0;blinkSwap=null;
+    }
+    const v=V.blink,el=now()-blinkT0,seg=BLINK_SEG.end-BLINK_SEG.start;
+    let maskProg=0;
+    if(blinkPhase==='in'){maskProg=Math.min(el/0.35,1);if(el>=0.35)blinkPhase='hold';}
+    else if(blinkPhase==='hold'){maskProg=1;if(v.currentTime>=BLINK_SEG.end-0.4){blinkPhase='out';blinkT0=now();}}
+    else if(blinkPhase==='out'){maskProg=Math.max(1-(now()-blinkT0)/0.4,0);
+      if(maskProg<=0){v.pause();v.currentTime=BLINK_SEG.start;
+        nxt=null;mode=0;activeAction=null;blinkPhase=null;
+        showLayer(idleCur,1);
+        fadeOutGL().then(()=>{state='idle';});}}
+    if(holdProg!=null){maskProg=1;if(!v.paused){v.pause();V[idleCur].pause();}}
+    const drift=Math.min(Math.max((v.currentTime-BLINK_SEG.start)/seg,0),1);
+    gl.uniform2f(U.uMaskC,0.60+0.03*drift,0.52-0.03*drift);
+    gl.uniform2f(U.uMaskR,0.30,0.34);
+    const a=ALIGN.blink;gl.uniform3f(U.uAlign,a.scale,a.dx,a.dy);
+    progT=maskProg;
+  }
+  // transition progress + align easing to identity
+  if(trans){
+    if(holdProg!=null&&!trans.held){trans.held=true;V[trans.from].pause();V[trans.to].pause();}
+    const k=holdProg!=null?holdProg:Math.min((now()-trans.t0)/trans.dur,1);
+    progT=k*k*(3-2*k);
+    if(trans.alignFrom){
+      const el=holdProg!=null?holdProg*trans.dur:now()-trans.t0;
+      const e=Math.min(el/trans.alignDur,1),s=1-e*e*(3-2*e),a=trans.alignFrom;
+      gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+    }else gl.uniform3f(U.uAlign,1,0,0);
+    if(k>=1&&holdProg==null)finishTransition();
+  }else if(alignSettle){
+    // dissolve done, align still easing to identity over the raw action layer
+    const e=Math.min((now()-alignSettle.t0)/alignSettle.dur,1);
+    const s=1-e*e*(3-2*e),a=alignSettle.align;
+    mode=1;progT=1;
+    gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+    if(e>=1){finishAlignSettle();fadeOutGL();}
+  }else if(state!=='blink'){progT=0;if(glVisible)gl.uniform3f(U.uAlign,1,0,0);}
+
+  // GL fade in/out over identical frame underneath
+  if(glFade){
+    const k=Math.min((now()-glFade.t0)/0.13,1);
+    canvas.style.opacity=glFade.from+(glFade.to-glFade.from)*k;
+    if(k>=1){const r=glFade.res;glFade=null;r();}
+  }
+  // draw GL only while visible (transitions / blink); idle & action are direct video
+  if(glVisible)drawGL();
+
+  if(DEBUG){
+    const hud=document.getElementById('hud');hud.style.display='block';
+    hud.textContent=`state=${state} cur=${cur} nxt=${nxt} gl=${glVisible} prog=${progT.toFixed(2)}\n`+
+      `decoders=${decodersPlaying()} maxDec=${stats.maxDecoders} fps=${fpsEMA.toFixed(1)} uploads=${uploads}\n`+
+      Object.entries(V).map(([n,v])=>`${n}:${v.paused?'⏸':'▶'}${v.currentTime.toFixed(2)}`).join(' ');
+  }
+}
+
+/* ---------- boot: sequential warm-up, one decoder at a time ---------- */
+(async()=>{
+  V.idleA.currentTime=IDLE_T0;
+  showLayer('idleA',1);
+  try{await V.idleA.play();}catch(e){}
+  await waitFirstFrame(V.idleA,600);
+  const poster=document.getElementById('poster');
+  poster.style.opacity=0; setTimeout(()=>poster.remove(),700);
+  requestAnimationFrame(frame);
+  window.__ready=true;
+  // deferred warm-up: one decoder at a time, spaced out, only while idle,
+  // so first seconds of cruising never compete with warm-up decoding
+  (async()=>{ await new Promise(r=>setTimeout(r,3500));
+    for(const name of ['idleB','spout','dive','roll','blink']){
+      while(state!=='idle'||trans||glFade)await new Promise(r=>setTimeout(r,500));
+      const v=V[name]; v.preload='auto';
+      try{await v.play();await waitFirstFrame(v,250);v.pause();
+        v.currentTime=(name==='blink'?BLINK_SEG.start:0);}catch(e){}
+      await new Promise(r=>setTimeout(r,700));
+    } })();
+  const auto=params.get('auto');
+  if(auto)setTimeout(async()=>{await trigger(auto);
+    if(params.has('hold'))holdProg=parseFloat(params.get('hold'));},
+    parseInt(params.get('delay')||'800'));
 })();
+
+window.__rescue={trigger,starlight,state:()=>({state,cur,nxt,mode,progT,glVisible,settle:!!alignSettle,decoders:decodersPlaying(),
+  times:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,+v.currentTime.toFixed(2)]))}),
+  stats:()=>({maxDecoders:stats.maxDecoders,uploads,fps:+fpsEMA.toFixed(1),
+    transitions:stats.transitions,
+    frameMs:(()=>{const a=[...stats.frameTimes].sort((x,y)=>x-y);
+      return a.length?{n:a.length,p50:+a[a.length>>1].toFixed(1),
+        p95:+a[Math.floor(a.length*0.95)].toFixed(1),max:+a[a.length-1].toFixed(1)}:null;})()}),
+  seekIdle:t=>{V[idleCur].currentTime=t;},
+  hold:p=>{holdProg=p;},
+  release:()=>{holdProg=null;
+    if(trans){trans.t0=now()-0.5*trans.dur;V[trans.from].play().catch(()=>{});V[trans.to].play().catch(()=>{});}
+    if(state==='blink'){V.blink.play().catch(()=>{});V[idleCur].play().catch(()=>{});}}};
 </script>
 </body>
 </html>
