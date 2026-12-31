@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=11">
+<link rel="preload" as="image" href="assets/poster.jpg?v=12">
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=11" alt="">
+<img id="poster" src="assets/poster.jpg?v=12" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=11'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=12'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -73,7 +73,7 @@ const STILL = params.has('still');   // 截图用：冻结粒子时钟
 const V = {};
 for (const [name,src] of Object.entries(CLIPS)){
   const v=document.createElement('video');
-  v.src=src; v.muted=true; v.playsInline=true; v.preload=name.startsWith('idle')?'auto':'metadata';
+  v.src=src; v.muted=true; v.playsInline=true; v.preload=name.startsWith('idle')?'auto':name==='blink'?'none':'metadata'; // blink visual removed 2026-12-31: tap is sound-only
   v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
   v.className='stage';
   v.style.zIndex = name.startsWith('idle') ? 1 : 2;
@@ -264,9 +264,9 @@ function finishHandoff(){
   idleCur=to; idleStandby=from;
 }
 async function trigger(name){
+  if(name==='blink')return whaleCall(); // single tap: sound only, no visual
   if(state!=='idle'||trans||glFade)return false;
   if(handoff)finishHandoff();
-  if(name==='blink')return triggerBlink();
   const v=V[name]; state='toAction'; activeAction=name; sfx(name); v.playbackRate=1; spoutMasked=false; rollMasked=false;
   if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
   else starlight(0,0.85);
@@ -645,7 +645,19 @@ function pollGamepad(){
     plankton(padGlow.x*innerWidth,padGlow.y*innerHeight);
   }
 }
-window.__formal={audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
+/* ---- whale call: single tap, sound only; locked until call ends ---- */
+const CALL_DUR=2.3; // s; matches sfx('blink') tone envelope (last tone ends ~2.25s)
+let callUntil=0;
+const callStats={calls:0,ignored:0};
+function whaleCall(){
+  startAudioOnce();
+  const t=now();
+  if(t<callUntil){callStats.ignored++;return false;} // during call: ignore, never queue
+  callUntil=t+CALL_DUR;callStats.calls++;
+  sfx('blink');
+  return true;
+}
+window.__formal={call:()=>({calls:callStats.calls,ignored:callStats.ignored,locked:now()<callUntil,callDur:CALL_DUR}),audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
     ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),sfx};
 
 /* ---------- gestures ---------- */
@@ -660,8 +672,9 @@ addEventListener('pointerup',e=>{
   }
   if(Math.hypot(dx,dy)<14&&dt<0.35){
     const t=now();
+    if(t<callUntil){callStats.ignored++;clearTimeout(tapTimer);lastTap=0;return;} // spam taps during call: no call, no double-tap roll
     if(t-lastTap<0.32){clearTimeout(tapTimer);lastTap=0;trigger('roll');}
-    else{lastTap=t;sparkle(e.clientX,e.clientY,18);
+    else{lastTap=t;
       tapTimer=setTimeout(()=>{trigger('blink');},300);}
   }
 });
@@ -793,11 +806,11 @@ function frame(){
   // deferred warm-up: one decoder at a time, spaced out, only while idle,
   // so first seconds of cruising never compete with warm-up decoding
   (async()=>{ await new Promise(r=>setTimeout(r,3500));
-    for(const name of ['idleB','spout','dive','roll','blink']){
+    for(const name of ['idleB','spout','dive','roll']){
       while(state!=='idle'||trans||glFade)await new Promise(r=>setTimeout(r,500));
       const v=V[name]; v.preload='auto';
       try{await v.play();await waitFirstFrame(v,250);v.pause();
-        v.currentTime=(name==='blink'?BLINK_SEG.start:0);}catch(e){}
+        v.currentTime=0;}catch(e){}
       await new Promise(r=>setTimeout(r,700));
     } })();
   const auto=params.get('auto');
