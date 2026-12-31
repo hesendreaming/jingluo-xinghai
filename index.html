@@ -2,15 +2,15 @@
 <html lang="zh" style="background:#03263f">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>鲸落星海</title>
 <meta name="description" content="鲸落星海 · 深海氛围互动作品">
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=12">
+<link rel="preload" as="image" href="assets/poster.jpg?v=13">
 <style>
-  html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  html,body{margin:0;padding:0;height:100%;height:100dvh;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
   #gl{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;visibility:hidden;z-index:3;pointer-events:none}
   #fx{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;pointer-events:none}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=12" alt="">
+<img id="poster" src="assets/poster.jpg?v=13" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=12'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=13'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -474,6 +474,7 @@ function plankton(x,y){
 const MASTER_LEVEL=0.72, AMBIENT_LEVEL=0.44;
 const $=id=>document.getElementById(id);
 addEventListener('orientationchange',()=>setTimeout(resize,120));
+document.addEventListener('fullscreenchange',()=>setTimeout(resize,60));
 if(window.visualViewport)visualViewport.addEventListener('resize',resize);
 
 /* ---- audio engine ---- */
@@ -662,10 +663,18 @@ window.__formal={call:()=>({calls:callStats.calls,ignored:callStats.ignored,lock
 
 /* ---------- gestures ---------- */
 let pDown=null,lastTap=0,tapTimer=null;
-addEventListener('pointerdown',e=>{pDown={x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
-addEventListener('pointermove',e=>{if(pDown)plankton(e.clientX,e.clientY);});
+const activePointers=new Set();
+addEventListener('pointerdown',e=>{
+  activePointers.add(e.pointerId);
+  if(activePointers.size>1){pDown=null;clearTimeout(tapTimer);lastTap=0;return;} // multi-touch: cancel single-finger gesture
+  pDown={id:e.pointerId,x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
+addEventListener('pointermove',e=>{if(pDown&&e.pointerId===pDown.id)plankton(e.clientX,e.clientY);});
+addEventListener('pointercancel',e=>{
+  activePointers.delete(e.pointerId);
+  if(pDown&&e.pointerId===pDown.id)pDown=null;});
 addEventListener('pointerup',e=>{
-  if(!pDown)return;
+  activePointers.delete(e.pointerId);
+  if(!pDown||e.pointerId!==pDown.id)return;
   const dx=e.clientX-pDown.x,dy=e.clientY-pDown.y,dt=now()-pDown.t;pDown=null;
   if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&dt<0.6){
     trigger(dy<0?'spout':'dive');return;
