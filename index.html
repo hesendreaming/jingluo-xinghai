@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=14">
+<link rel="preload" as="image" href="assets/poster.jpg?v=16">
 <style>
   html,body{margin:0;padding:0;height:100%;height:100dvh;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=14" alt="">
+<img id="poster" src="assets/poster.jpg?v=16" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=15'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=16'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -626,6 +626,55 @@ function pollSpoutSound(){
     firedAtClip:+ct.toFixed(3),offset:+ct.toFixed(3),errMs:0});
 }
 
+/* ---- dive water-flow sound: REAL recordings, synced (2026-12-31, Rena) ----
+   Same rule as spout: no synthesized noise. One offline mix of CC0
+   hydrophone recordings (sources/licenses in REPORT.md) on the clip
+   timeline: quiet bed 0-1.25s, current whoosh swelling through the
+   pitch-down/steep descent 1.25-3.5s, deep rumble + bubble stream
+   3.5-5.5s, gentle settle on the rise back 5.5-7.9s. Starts at clip
+   currentTime offset; playbackRate follows the clip tail ramp so the
+   settle stays synced; leaving the state cancels it. */
+const DIVE_AUDIO='assets/audio/dive_water.mp3'+ASSET_V;
+let diveBuf=null,diveBufLoading=false;
+let diveSnd={armed:false,started:false,src:null,g:null,log:[]};
+function loadDiveBuffer(){
+  if(diveBuf||diveBufLoading||!AC)return;diveBufLoading=true;
+  fetch(DIVE_AUDIO).then(r=>r.arrayBuffer())
+    .then(b=>AC.decodeAudioData(b))
+    .then(buf=>{diveBuf=buf;})
+    .catch(()=>{}).finally(()=>{diveBufLoading=false;});
+}
+function cancelDiveSound(){
+  if(diveSnd.src&&AC){try{
+    const t=AC.currentTime;
+    diveSnd.g.gain.cancelScheduledValues(t);
+    diveSnd.g.gain.setTargetAtTime(0.0001,t,0.03);
+    diveSnd.src.stop(t+0.15);}catch(e){}}
+  diveSnd={armed:false,started:false,src:null,g:null,log:diveSnd.log};
+}
+function armDiveSound(){
+  cancelDiveSound();loadDiveBuffer();
+  diveSnd={armed:true,started:false,src:null,g:null,log:[]};
+}
+function pollDiveSound(){
+  if(!diveSnd.armed||!AC)return;
+  if(activeAction!=='dive'||state==='idle'){cancelDiveSound();return;}
+  if(diveSnd.started){ // follow clip tail speed ramp (settle stays synced)
+    if(diveSnd.src)diveSnd.src.playbackRate.value=V.dive.playbackRate;
+    return;}
+  const ct=V.dive.currentTime;
+  if(ct>7.6){diveSnd.armed=false;return;}
+  if(!diveBuf){loadDiveBuffer();return;}
+  if(ct<0.02&&state==='toAction')return;
+  const src=AC.createBufferSource();src.buffer=diveBuf;
+  const g=AC.createGain();g.gain.value=0.9;
+  src.connect(g);g.connect(masterGain);
+  src.start(AC.currentTime,Math.min(ct,diveBuf.duration-0.05));
+  diveSnd.src=src;diveSnd.g=g;diveSnd.started=true;
+  diveSnd.log.push({layer:'real-water-mix',clipAt:0,
+    firedAtClip:+ct.toFixed(3),offset:+ct.toFixed(3),errMs:0});
+}
+
 function sfx(name){
   try{
     if(!AC)return;
@@ -634,9 +683,9 @@ function sfx(name){
       tone(587,440,1.5,'sine',0.07,0.75,6);
     }else if(name==='spout'){      // layered water, synced to clip timeline
       armSpoutSound();
-    }else if(name==='dive'){       // descending shimmer
-      noiseBurst(1.4,1600,300,0.07,0,'lowpass');
-      [880,740,587,440].forEach((f,i)=>tone(f,f*0.94,0.9,'sine',0.05,i*0.22,4));
+    }else if(name==='dive'){       // real water flow + faint descending shimmer
+      armDiveSound();
+      [880,740,587,440].forEach((f,i)=>tone(f,f*0.94,0.9,'sine',0.032,i*0.22,4));
     }else if(name==='roll'){       // starlight chime
       [1046,1318,1568,2093].forEach((f,i)=>tone(f,f,1.3,'sine',0.05,0.5+i*0.34));
       tone(523,659,1.8,'sine',0.06,0.2,5);
@@ -705,7 +754,8 @@ function whaleCall(){
 }
 window.__formal={call:()=>({calls:callStats.calls,ignored:callStats.ignored,locked:now()<callUntil,callDur:CALL_DUR}),audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
     ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),sfx,
-  spoutSound:()=>({armed:spoutSnd.armed,started:spoutSnd.started,bufReady:!!spoutBuf,log:spoutSnd.log})};
+  spoutSound:()=>({armed:spoutSnd.armed,started:spoutSnd.started,bufReady:!!spoutBuf,log:spoutSnd.log}),
+  diveSound:()=>({armed:diveSnd.armed,started:diveSnd.started,bufReady:!!diveBuf,log:diveSnd.log})};
 
 /* ---------- gestures ---------- */
 let pDown=null,lastTap=0,tapTimer=null;
@@ -742,7 +792,7 @@ function frame(){
   if(dt>0){fpsEMA=fpsEMA*0.95+(1000/Math.min(dt,250))*0.05;
     if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
   stats.maxDecoders=Math.max(stats.maxDecoders,decodersPlaying());
-  pollGamepad();pollSpoutSound();
+  pollGamepad();pollSpoutSound();pollDiveSound();
 
   // idle handoff (direct-video mode): standby frames identical during handle overlap
   if(state==='idle'&&!trans&&!handoff&&!glVisible){
