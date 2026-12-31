@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=10">
+<link rel="preload" as="image" href="assets/poster.jpg?v=11">
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=10" alt="">
+<img id="poster" src="assets/poster.jpg?v=11" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=10'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=11'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -166,6 +166,10 @@ function upload(name,unit){
   }
 }
 const fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+let coverS=[1,1],coverO=[0,0]; // cover transform, for blink eye pinning
+const IDLE_EYE=[[0.5,.7024,.4083],[1,.6690,.4181],[1.5,.6714,.4208],[2,.6708,.4139],[2.5,.6726,.4069],[3,.6762,.4153],[3.5,.6786,.4097],[4,.6810,.4042],[4.5,.6839,.3986],[5,.6851,.4097],[5.5,.6863,.4111],[6,.6857,.4208],[6.5,.6905,.4222],[7,.6917,.4208],[7.5,.6964,.4111]];
+const BLINK_EYE=[[0.8,.5333,.4319],[1,.5399,.4306],[1.2,.5405,.4403],[1.4,.5458,.4458],[1.6,.5530,.4528],[1.8,.5577,.4611],[2,.5625,.4653],[2.2,.5673,.4708],[2.4,.5702,.4778],[2.6,.5744,.4889],[2.8,.5804,.5000],[3,.5839,.5069],[3.2,.5899,.5125],[3.4,.5935,.5111],[3.6,.6006,.5069]];
+function eyeAt(tab,t){if(t<=tab[0][0])return[tab[0][1],tab[0][2]];for(let i=1;i<tab.length;i++){if(t<=tab[i][0]){const a=tab[i-1],b=tab[i],k=(t-a[0])/(b[0]-a[0]);return[a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k];}}const l=tab[tab.length-1];return[l[1],l[2]];}
 let fxDpr=1;
 function resize(){
   const dpr=Math.min(devicePixelRatio||1,1.5);
@@ -174,7 +178,7 @@ function resize(){
   canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);
   const va=1680/720,ca=w/h;let sx=1,sy=1,ox=0,oy=0;
   if(ca>va){sy=va/ca;oy=(1-sy)/2;}else{sx=ca/va;ox=(1-sx)/2;}
-  gl.uniform2f(U.uCoverS,sx,sy);gl.uniform2f(U.uCoverO,ox,oy);
+  gl.uniform2f(U.uCoverS,sx,sy);gl.uniform2f(U.uCoverO,ox,oy);coverS=[sx,sy];coverO=[ox,oy];
   fxDpr=dpr;fx.width=Math.round(innerWidth*dpr);fx.height=Math.round(innerHeight*dpr);
   fctx.setTransform(dpr,0,0,dpr,0,0);
 }
@@ -728,10 +732,15 @@ function frame(){
         showLayer(idleCur,1);
         fadeOutGL().then(()=>{state='idle';});}}
     if(holdProg!=null){maskProg=1;if(!v.paused){v.pause();V[idleCur].pause();}}
-    const drift=Math.min(Math.max((v.currentTime-BLINK_SEG.start)/seg,0),1);
-    gl.uniform2f(U.uMaskC,0.685+0.015*drift,0.495-0.015*drift);
-    gl.uniform2f(U.uMaskR,0.150,0.190);
-    const a=ALIGN.blink;gl.uniform3f(U.uAlign,a.scale,a.dx,a.dy);
+    // pin blink eye onto the (slowly drifting) idle eye, every frame
+    const it=((V[idleCur].currentTime-IDLE_T0)%7.21+7.21)%7.21+IDLE_T0;
+    const T=eyeAt(IDLE_EYE,it),E=eyeAt(BLINK_EYE,v.currentTime);
+    const S=[(T[0]-coverO[0])/coverS[0],(T[1]-coverO[1])/coverS[1]];
+    const B=[(E[0]-coverO[0])/coverS[0],(E[1]-coverO[1])/coverS[1]];
+    const bs=ALIGN.blink.scale;
+    gl.uniform2f(U.uMaskC,S[0],S[1]);
+    gl.uniform2f(U.uMaskR,0.095,0.115);
+    gl.uniform3f(U.uAlign,bs,(S[0]-0.5)/bs+0.5-B[0],(S[1]-0.5)/bs+0.5-B[1]);
     progT=maskProg;
   }
   // transition progress + align easing to identity
