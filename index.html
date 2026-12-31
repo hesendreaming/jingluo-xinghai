@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=19">
+<link rel="preload" as="image" href="assets/poster.jpg?v=20">
 <style>
   html,body{margin:0;padding:0;height:100%;height:100dvh;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=19" alt="">
+<img id="poster" src="assets/poster.jpg?v=20" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=19'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=20'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -59,8 +59,8 @@ const RETURN = {  // v5 待机 refit（fit_return.py，排除循环溶解区；d
          align:{scale:0.970, dx:+0.055, dy:+0.010}},
   dive :{idleT:1.667,  startBeforeEnd:0.29, dur:0.95, star:1.0,
          align:{scale:1.010, dx:+0.040, dy:-0.065}},
-  roll :{idleT:5.083,  startBeforeEnd:0.46, dur:1.30, star:0.9,
-         align:{scale:1.080, dx: 0.000, dy:-0.010}}
+  roll :{idleT:5.083,  startBeforeEnd:0.30, dur:1.90, star:0,
+         align:{scale:1.060, dx: 0.000, dy:-0.020, rot:-0.105}}
 };
 const BLINK_SEG = {start:0.8, end:3.6};
 const IDLE_T0 = 0.5;          // v5: 7.21s 循环体在文件中的起点（首尾各 0.5s 把手帧）
@@ -92,7 +92,7 @@ const FS=`
 precision highp float;varying vec2 uv;
 uniform sampler2D texA,texB;
 uniform float uProg,uTime,uMode,uDirY;
-uniform vec3 uAlign;
+uniform vec3 uAlign;uniform float uRot;
 uniform vec2 uCoverS,uCoverO;
 uniform vec2 uMaskC,uMaskR;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -100,7 +100,9 @@ float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 float fbm(vec2 p){float a=0.5,s=0.;for(int i=0;i<3;i++){s+=a*noise(p);p*=2.03;a*=0.5;}return s;}
 vec2 cover(vec2 u){return u*uCoverS+uCoverO;}
-vec2 alignB(vec2 u){return (u-0.5)/uAlign.x+0.5-vec2(uAlign.y,uAlign.z);}
+vec2 alignB(vec2 u){vec2 p=(u-0.5)/uAlign.x;p.x*=2.3333;
+  float c=cos(uRot),s=sin(uRot);p=mat2(c,-s,s,c)*p;p.x/=2.3333;
+  return p+0.5-vec2(uAlign.y,uAlign.z);}
 void main(){
   vec2 u=cover(uv);
   float n=fbm(vec2(uv.x*11.0,uv.y*6.0)+vec2(uTime*0.03,-uTime*0.05));
@@ -141,7 +143,7 @@ const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
 gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
 const locP=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(locP);
 gl.vertexAttribPointer(locP,2,gl.FLOAT,false,0,0);
-const U={};['texA','texB','uProg','uTime','uMode','uDirY','uAlign','uCoverS','uCoverO','uMaskC','uMaskR']
+const U={};['texA','texB','uProg','uTime','uMode','uDirY','uAlign','uRot','uCoverS','uCoverO','uMaskC','uMaskR']
   .forEach(n=>U[n]=gl.getUniformLocation(prog,n));
 gl.uniform1i(U.texA,0);gl.uniform1i(U.texB,1);
 gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
@@ -224,7 +226,7 @@ function drawGL(){
 /* Raise GL over the identical video frame underneath, 130ms crossfade. */
 function bringUpGL(fromName){
   cur=fromName; mode=0; progT=0; nxt=null;
-  gl.uniform3f(U.uAlign,1,0,0);
+  gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);
   drawGL();
   canvas.style.visibility='visible';
   return new Promise(res=>{glFade={t0:now(),from:0,to:1,res};glVisible=true;});
@@ -254,7 +256,7 @@ function finishTransition(){
 function finishAlignSettle(){
   if(!alignSettle)return;
   cur=alignSettle.to; nxt=null; mode=0; progT=0; alignSettle=null;
-  gl.uniform3f(U.uAlign,1,0,0);
+  gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);
 }
 function finishHandoff(){
   if(!handoff)return;
@@ -269,7 +271,7 @@ async function trigger(name){
   if(handoff)finishHandoff();
   const v=V[name]; state='toAction'; activeAction=name; sfx(name); v.playbackRate=1; spoutMasked=false; rollMasked=false;
   if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
-  else starlight(0,0.85);
+  else if(name!=='roll')starlight(0,0.85); // roll: single starlight band later, no bursts
   if(v.currentTime>0.05)v.currentTime=0;
   await waitSeeked(v);
   try{await v.play();}catch(e){}
@@ -290,7 +292,7 @@ async function returnToIdle(){
   if(alignSettle)finishAlignSettle();       // safety: never stack GL phases
   // 星光遮罩在溶解前升起，覆盖切换点（沿鲸身分布，非一排气泡）
   if(name==='spout')starlight(-1,R.star); else if(name==='dive')starlight(1,R.star);
-  else starlight(0,R.star);
+  else if(name!=='roll')starlight(0,R.star); // roll band already peaking
   // 先升 GL（与下层动作画面相同），再启动已预定位的待机，
   // 使溶解开始时待机恰在拟合切入点 idleT 附近，无 seek 顿挫。
   await bringUpGL(name);
@@ -397,6 +399,13 @@ function fxLoop(){
       const s=p.r*2*(0.8+0.35*env);
       fctx.globalAlpha=Math.min(1,env*tw*p.a);
       fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='rstar'){
+      const age=t-p.t0;
+      const x=p.x+p.vx*age+Math.sin(t*p.wob+p.ph)*4, y=p.y+p.vy*age;
+      const tw=0.72+0.28*Math.sin(t*p.tw+p.ph*3);   // slow, shallow twinkle
+      const s=p.r*2*(0.85+0.3*env);
+      fctx.globalAlpha=Math.min(1,Math.pow(env,1.4)*tw*p.a);
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
     }else if(p.kind==='bubble'){
       const age=t-p.t0;
       const x=p.x+Math.sin(t*p.wob+p.ph)*10, y=p.y+p.vy*age;
@@ -417,6 +426,56 @@ function fxLoop(){
 function fxKick(){if(!fxRunning){fxRunning=true;requestAnimationFrame(fxLoop);}}
 /* Dreamy masking: golden-cyan starlight + a few quality bubbles, spread along the
    whale's body band (not a uniform curtain), staggered so coverage peaks at the switch. */
+/* Roll-only premium starlight (2026-12-31, Rena): ONE continuous band
+   instead of three bursts. Fine soft-glow stars in 3 depth layers,
+   slow twinkle, drift along the belly diagonal, spawn density peaking
+   at the return dissolve midpoint (max pose difference), then decay.
+   Spout/dive keep the shared starlight() untouched. */
+function softStarSprite(rgb){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2;
+    let gr=g.createRadialGradient(c,c,0,c,c,c);
+    gr.addColorStop(0,'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.10,`rgba(${rgb},0.55)`);
+    gr.addColorStop(0.35,`rgba(${rgb},0.16)`);
+    gr.addColorStop(0.70,`rgba(${rgb},0.04)`);
+    gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.fillRect(0,0,s,s);
+    for(const rot of [0,Math.PI/2]){ // faint, short flare only
+      g.save();g.translate(c,c);g.rotate(rot);
+      const lg=g.createLinearGradient(-c*0.55,0,c*0.55,0);
+      lg.addColorStop(0,`rgba(${rgb},0)`);
+      lg.addColorStop(0.5,'rgba(255,255,255,0.35)');
+      lg.addColorStop(1,`rgba(${rgb},0)`);
+      g.fillStyle=lg;g.beginPath();
+      g.moveTo(-c*0.55,0);g.quadraticCurveTo(0,-s*0.012,c*0.55,0);
+      g.quadraticCurveTo(0,s*0.012,-c*0.55,0);g.fill();g.restore();
+    }
+  });
+}
+const RSPR={gold:softStarSprite('255,214,150'),cyan:softStarSprite('165,228,255'),
+            warm:softStarSprite('255,190,140')};
+function rollStarBand(){
+  const W=innerWidth,H=innerHeight,t0=fxNow();
+  const N=135;
+  for(let i=0;i<N;i++){
+    const layer=Math.random()<0.45?0:Math.random()<0.65?1:2; // far/mid/near
+    const depth=[0.25,0.55,1][layer];
+    const fx=0.52+gauss()*0.34;                    // along body, head right
+    const x=W*Math.min(0.97,Math.max(0.03,fx));
+    const y=H*(0.64-0.34*fx)+gauss()*H*0.12;       // belly diagonal
+    parts.push({kind:'rstar',
+      spr:Math.random()<0.5?RSPR.gold:Math.random()<0.7?RSPR.cyan:RSPR.warm,
+      // spawn density peaks ~2.7s in = return dissolve midpoint
+      t0:t0+Math.min(3.6,Math.max(0,2.0+gauss()*1.25)),
+      life:2.4+Math.random()*1.4,x,y,
+      vx:(5+Math.random()*13)*depth, vy:-(3+Math.random()*9)*depth,
+      r:[1.4+Math.random()*1.3,2.6+Math.random()*1.8,4.8+Math.random()*3.0][layer],
+      a:[0.38,0.58,0.82][layer],
+      tw:0.55+Math.random()*0.85, wob:0.35+Math.random()*0.5, ph:Math.random()*7});
+  }
+  fxKick();
+}
 function starlight(dir,strength=1){
   const W=innerWidth,H=innerHeight,t0=fxNow()-(STILL?0.5:0);
   const nStar=Math.round(140*strength), nBub=Math.round(46*strength);
@@ -884,9 +943,12 @@ function frame(){
       const k=Math.min(Math.max((v.currentTime-(tEnd-1.6))/1.6,0),1);
       v.playbackRate=1-0.38*(k*k*(3-2*k));
     }
-    // roll belly-peak starlight: masks the melt back to cruise (no un-roll shown)
-    if(activeAction==='roll'&&!rollMasked&&v.currentTime>=4.2){
-      rollMasked=true; starlight(0,0.75);
+    // roll: ease into belly peak (longer hold), one continuous starlight
+    // band from 3.3s peaking at return midpoint; no bursts (Rena 2026-12-31)
+    if(activeAction==='roll'){
+      const k=Math.min(Math.max((v.currentTime-3.4)/1.3,0),1);
+      v.playbackRate=1-0.45*(k*k*(3-2*k));   // 1 -> 0.55 into the peak
+      if(!rollMasked&&v.currentTime>=3.3){rollMasked=true;rollStarBand();}
     }
     // spout asset repair zone (jump-cut dissolve 7.0-7.5s): starlight burst masks it
     if(activeAction==='spout'&&!spoutMasked&&v.currentTime>=6.88){
@@ -935,7 +997,8 @@ function frame(){
       const el=holdProg!=null?holdProg*trans.dur:now()-trans.t0;
       const e=Math.min(el/trans.alignDur,1),s=1-e*e*(3-2*e),a=trans.alignFrom;
       gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
-    }else gl.uniform3f(U.uAlign,1,0,0);
+      gl.uniform1f(U.uRot,(a.rot||0)*s);
+    }else gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);
     if(k>=1&&holdProg==null)finishTransition();
   }else if(alignSettle){
     // dissolve done, align still easing to identity over the raw action layer
@@ -943,8 +1006,9 @@ function frame(){
     const s=1-e*e*(3-2*e),a=alignSettle.align;
     mode=1;progT=1;
     gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+    gl.uniform1f(U.uRot,(a.rot||0)*s);
     if(e>=1){finishAlignSettle();fadeOutGL();}
-  }else if(state!=='blink'){progT=0;if(glVisible)gl.uniform3f(U.uAlign,1,0,0);}
+  }else if(state!=='blink'){progT=0;if(glVisible)gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);}
 
   // GL fade in/out over identical frame underneath
   if(glFade){
