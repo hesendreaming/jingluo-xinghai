@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=20'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=25'; // formal: dual-screen fix promoted from preview-dual3 (car-validated i6 2025-12-31) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -68,12 +68,61 @@ const IDLE_HANDOFF_T = 7.708; // 到此启动备用路（把手区逐帧相同�
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
 const STILL = params.has('still');   // 截图用：冻结粒子时钟
+const LITE = params.get('lite')==='1'; // 双屏副屏轻量模式：只有待机视频
+if(LITE){
+  /* Second-screen lite mode: ONE idle video, nothing else. No WebGL,
+     particles, audio, fullscreen, warmup or gestures -- decoder and
+     audio-focus footprint is a single playing clip. Loop uses the
+     handle frames: seek 8.158 -> 0.95 (frame-identical) via rAF. */
+  document.getElementById('gl').remove();
+  document.getElementById('fx').remove();
+  document.getElementById('ambient').remove();
+  const v=document.createElement('video');
+  v.src=CLIPS.idleA; v.muted=true; v.playsInline=true; v.preload='auto';
+  v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
+  v.className='stage'; v.style.zIndex=1;
+  v.style.visibility='visible'; v.style.opacity=1;
+  document.body.appendChild(v);
+  let seeks=0;
+  v.addEventListener('loadedmetadata',()=>{v.currentTime=IDLE_T0;});
+  const tryPlay=()=>v.play().catch(()=>{});
+  v.addEventListener('canplay',tryPlay,{once:true});
+  addEventListener('pointerdown',tryPlay); // autoplay blocked: tap resumes, no fullscreen/audio
+  v.addEventListener('playing',()=>{
+    const p=document.getElementById('poster');
+    if(p){p.style.opacity=0;setTimeout(()=>p.remove(),700);}
+    window.__ready=true;
+  },{once:true});
+  let liteResumeAt=0;
+  function liteTick(){
+    // dual2: never stay paused because this screen lost focus.
+    // Car browser marks the non-focused screen hidden; video must keep
+    // swimming (it is visibly on). Watchdog resumes unexpected pauses.
+    if(v.paused&&v.readyState>=2&&performance.now()-liteResumeAt>800){
+      liteResumeAt=performance.now();tryPlay();}
+    if(!v.paused&&v.currentTime>=IDLE_HANDOFF_T+0.45){v.currentTime=IDLE_T0+0.45;seeks++;}
+    if(DEBUG){
+      const hud=document.getElementById('hud');hud.style.display='block';
+      hud.textContent=`lite=1 loaded=1 playing=${v.paused?0:1} paused=${v.paused} t=${v.currentTime.toFixed(2)} seeks=${seeks} vis=${document.visibilityState} focus=${document.hasFocus()}`;
+    }
+  }
+  (function liteLoop(){requestAnimationFrame(liteLoop);liteTick();})();
+  setInterval(liteTick,120); // rAF throttled if browser marks screen background
+  window.__dual={lite:true,stats:()=>({lite:true,loaded:['idleA'],
+    playing:v.paused?[]:['idleA'],t:+v.currentTime.toFixed(2),seeks,
+    videos:document.querySelectorAll('video').length,
+    canvases:document.querySelectorAll('canvas').length})};
+}else{
 
 /* ---------- video elements (stage layers) ---------- */
 const V = {};
 for (const [name,src] of Object.entries(CLIPS)){
   const v=document.createElement('video');
-  v.src=src; v.muted=true; v.playsInline=true; v.preload=name.startsWith('idle')?'auto':name==='blink'?'none':'metadata'; // blink visual removed 2026-12-31: tap is sound-only
+  /* dual-screen: ONLY idleA starts loaded. Paused-but-loaded videos may
+     hold hardware decoder sessions (Android Chromium); formal held ~5,
+     two screens ~10 -> one froze. Others load on demand, release after. */
+  if(name==='idleA')v.src=src;
+  v.muted=true; v.playsInline=true; v.preload=name==='idleA'?'auto':'none';
   v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
   v.className='stage';
   v.style.zIndex = name.startsWith('idle') ? 1 : 2;
@@ -81,6 +130,32 @@ for (const [name,src] of Object.entries(CLIPS)){
 }
 function showLayer(name,opacity=1){const v=V[name];v.style.visibility='visible';v.style.opacity=opacity;}
 function hideLayer(name){const v=V[name];v.style.opacity=0;v.style.visibility='hidden';}
+/* ---------- decoder discipline (dual-screen preview) ---------- */
+const loadPromises={};
+function loadedNames(){return Object.entries(V).filter(([,v])=>v.getAttribute('src')).map(([n])=>n);}
+function ensureLoaded(name){
+  const v=V[name];
+  if(v.getAttribute('src')&&v.readyState>=3)return Promise.resolve(true);
+  if(loadPromises[name])return loadPromises[name];
+  loadPromises[name]=new Promise(res=>{
+    let done=false;const fin=ok=>{if(!done){done=true;delete loadPromises[name];res(ok);}};
+    v.addEventListener('canplay',()=>fin(true),{once:true});
+    v.addEventListener('error',()=>fin(false),{once:true});
+    setTimeout(()=>fin(v.readyState>=2),3000);
+    if(!v.getAttribute('src')){v.preload='auto';v.src=CLIPS[name];}
+    v.load();
+  });
+  return loadPromises[name];
+}
+function releaseVideo(name){
+  const v=V[name];
+  try{v.pause();v.removeAttribute('src');v.load();}catch(e){}
+  delete loadPromises[name];
+}
+window.__dual={lite:false,ensureLoaded,releaseVideo,watchdog:()=>({resumes:watchdogResumes,ambientOwner,ambientTries:ambientResumeTries,ambientCircuit:ambientCircuitOpen,claimAmbient,vis:document.visibilityState,focus:document.hasFocus()}),
+  stats:()=>({lite:false,loaded:loadedNames(),
+    playing:Object.entries(V).filter(([,v])=>!v.paused&&!v.ended).map(([n])=>n),
+    ready:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,v.readyState]))})};
 
 /* ---------- WebGL (transitions + blink mask only) ---------- */
 const canvas=document.getElementById('gl');
@@ -262,7 +337,7 @@ function finishHandoff(){
   if(!handoff)return;
   const {from,to}=handoff; handoff=null;
   showLayer(to,1); hideLayer(from);
-  V[from].pause(); V[from].currentTime=0;   // standby pre-positioned at handle start
+  releaseVideo(from);   // old idle decoder freed; standby reloads next cycle
   idleCur=to; idleStandby=from;
 }
 async function trigger(name){
@@ -270,8 +345,11 @@ async function trigger(name){
   if(state!=='idle'||trans||glFade)return false;
   if(handoff)finishHandoff();
   const v=V[name]; state='toAction'; activeAction=name; sfx(name); v.playbackRate=1; spoutMasked=false; rollMasked=false;
+  if(V[idleStandby].getAttribute('src'))releaseVideo(idleStandby); // action supersedes handoff preload
   if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
   else if(name!=='roll')starlight(0,0.85); // roll: single starlight band later, no bursts
+  await ensureLoaded(name); // starlight already up; idle keeps playing meanwhile
+  if(state!=='toAction')return false;
   if(v.currentTime>0.05)v.currentTime=0;
   await waitSeeked(v);
   try{await v.play();}catch(e){}
@@ -302,7 +380,7 @@ async function returnToIdle(){
   startTransition(idleCur,{dur:R.dur,align:R.align,alignDur:R.dur,
     dir:name==='spout'?-1:name==='dive'?1:0,onDone:async()=>{
     showLayer(idleCur,1);
-    const v=V[name]; v.pause(); v.currentTime=0; v.playbackRate=1; hideLayer(name);
+    const v=V[name]; v.playbackRate=1; hideLayer(name); releaseVideo(name); // free decoder session
     activeAction=null;
     await fadeOutGL();
     state='idle';
@@ -604,8 +682,68 @@ addEventListener('keydown',e=>{
 /* ---- audio engine ---- */
 let AC=null,masterGain=null,ambientReady=false,ambientBuilding=false,audioStarted=false;
 const ambientEl=$('ambient');
+/* dual2 ambient ownership: two screens = two instances; only the
+   last-interacted one carries ambient, the other pauses ONLY ambient
+   (video/sfx untouched). Same-origin BroadcastChannel; if unavailable
+   each instance keeps its own ambient (previous behaviour). */
+let ambientOwner=true;
+const dualBC=('BroadcastChannel' in window)?new BroadcastChannel('hailan-dual3'):null;
+const dualId=Math.random().toString(36).slice(2);
+/* dual3 anti-flap: Rena i6 saw ambient play/pause toggling rapidly.
+   Causes: both instances start as owner, BroadcastChannel may not
+   cross the car's two browser instances, and dual2's 250ms watchdog
+   resumed ambient whenever car audio-focus paused it -> the two
+   instances fought. Fixes: ownership transfers ONLY on explicit
+   interaction (debounced, BC + localStorage), non-owner ambient is
+   never resumed, watchdog never touches audio, and owner resume uses
+   2s backoff with a circuit breaker (2 failed resumes -> stay silent
+   until next explicit interaction on this screen). No MediaSession
+   handlers exist in this page (checked), so nothing else toggles. */
+let lastClaimAt=0,ambientResumeTimer=0,ambientResumeTries=0,ambientCircuitOpen=false;
+function yieldAmbient(){
+  ambientOwner=false;clearTimeout(ambientResumeTimer);
+  if(!ambientEl.paused)ambientEl.pause();
+}
+function claimAmbient(){
+  const now=Date.now();
+  ambientCircuitOpen=false;ambientResumeTries=0;
+  if(ambientOwner&&now-lastClaimAt<1500)return; // debounce repeat taps
+  lastClaimAt=now;ambientOwner=true;
+  try{localStorage.setItem('hailan-ambient-owner',JSON.stringify({id:dualId,ts:now}));}catch(e){}
+  if(dualBC)dualBC.postMessage({type:'ambient-claim',id:dualId,ts:now});
+  applyAudioLevels();
+}
+if(dualBC)dualBC.onmessage=e=>{
+  if(e.data&&e.data.type==='ambient-claim'&&e.data.id!==dualId&&e.data.ts>=lastClaimAt)yieldAmbient();};
+addEventListener('storage',e=>{
+  if(e.key!=='hailan-ambient-owner'||!e.newValue)return;
+  try{const o=JSON.parse(e.newValue);if(o.id!==dualId&&o.ts>=lastClaimAt)yieldAmbient();}catch(err){}
+});
+addEventListener('pointerdown',claimAmbient,{capture:true});
+addEventListener('keydown',claimAmbient,{capture:true});
+function scheduleAmbientResume(){
+  if(!ambientOwner||ambientCircuitOpen||ambientResumeTimer)return;
+  if(ambientResumeTries>=2){ambientCircuitOpen=true;return;}
+  ambientResumeTimer=setTimeout(()=>{
+    ambientResumeTimer=0;ambientResumeTries++;
+    if(ambientOwner&&audioStarted&&ambientReady&&ambientEl.paused)
+      ambientEl.play().catch(()=>{});
+  },2000);
+}
+ambientEl.addEventListener('pause',()=>{
+  // Browser/car paused ambient (audio focus). Owner: slow backoff
+  // resume with breaker. Non-owner/pagehide: stay paused, never fight.
+  if(ambientOwner&&audioStarted&&ambientReady&&!pageGone)scheduleAmbientResume();
+});
+let ambientStableTimer=0;
+ambientEl.addEventListener('playing',()=>{
+  // Only forgive resume tries after 10s of stable playback; brief
+  // play-then-pause cycles must still trip the circuit breaker.
+  clearTimeout(ambientStableTimer);
+  ambientStableTimer=setTimeout(()=>{if(!ambientEl.paused)ambientResumeTries=0;},10000);
+});
 function ensureAudio(){
-  if(AC){if(AC.state==='suspended'&&!document.hidden)AC.resume().catch(()=>{});return;}
+  if(AC){if(AC.state==='suspended')AC.resume().catch(()=>{});return;}
   const Ctx=window.AudioContext||window.webkitAudioContext; if(!Ctx)return;
   AC=new Ctx();
   const comp=AC.createDynamicsCompressor();
@@ -616,8 +754,9 @@ function ensureAudio(){
 function applyAudioLevels(){
   if(masterGain&&AC)masterGain.gain.setTargetAtTime(MASTER_LEVEL,AC.currentTime,0.08);
   ambientEl.volume=AMBIENT_LEVEL;
-  if(audioStarted&&ambientReady&&ambientEl.paused&&!document.hidden)
+  if(audioStarted&&ambientReady&&ambientOwner&&!ambientCircuitOpen&&ambientEl.paused)
     ambientEl.play().catch(()=>{});
+  if(!ambientOwner&&!ambientEl.paused)ambientEl.pause();
 }
 /* Render a seamless deep-sea ambient loop offline -> WAV blob -> <audio loop>.
    Brown-noise swell through a lowpass, slow LFO, faint sub sine; ends crossfaded. */
@@ -816,21 +955,50 @@ function sfx(name){
   }catch(e){}
 }
 
-/* ---- pause/resume with page visibility (state machine untouched) ---- */
-let hiddenPlaying=[];
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){
-    hiddenPlaying=Object.entries(V).filter(([,v])=>!v.paused&&!v.ended).map(([n])=>n);
-    for(const n of hiddenPlaying)V[n].pause();
-    if(!ambientEl.paused)ambientEl.pause();
-    if(AC&&AC.state==='running')AC.suspend().catch(()=>{});
-  }else{
-    for(const n of hiddenPlaying)V[n].play().catch(()=>{});
-    hiddenPlaying=[];
-    if(AC&&audioStarted)AC.resume().catch(()=>{});
-    applyAudioLevels();
-  }
+/* ---- dual2: do NOT pause on visibility/blur ----
+   Rena i6 2025 in-car finding (2026-12-31): the car browser marks the
+   non-focused screen hidden even though it is visibly on. The old SY-3
+   visibility pause therefore froze whichever screen was not last
+   touched -- the two screens took turns freezing; pure test-video
+   (no pause logic) ran on both. Tradeoff vs official SY-3: we can no
+   longer distinguish "visible but unfocused screen" from "truly
+   backgrounded page" via visibilitychange, and the visible case is
+   the product requirement here. pagehide (real navigation/unload)
+   still pauses everything. Watchdog below resumes any video the
+   browser itself pauses, and drives frame() if rAF is throttled. */
+let pageGone=false;
+addEventListener('pagehide',()=>{
+  pageGone=true;
+  for(const v of Object.values(V))try{v.pause();}catch(e){}
+  if(!ambientEl.paused)ambientEl.pause();
 });
+addEventListener('pageshow',()=>{pageGone=false;watchdog();});
+document.addEventListener('visibilitychange',()=>{
+  // log-only via HUD; keep swimming. Re-assert ambient ownership state.
+  if(!document.hidden)applyAudioLevels();
+});
+let watchdogResumes=0,lastFrameAt=performance.now();
+function watchdog(){
+  if(pageGone)return;
+  // rAF throttled/stopped on unfocused screen: drive state machine by
+  // interval so idle handoff / action return still progress.
+  if(performance.now()-lastFrameAt>350&&window.__ready)frame();
+  const shouldPlay=[];
+  if(state==='idle'||state==='blink')shouldPlay.push(idleCur);
+  if(state==='action'&&activeAction&&!trans)shouldPlay.push(activeAction);
+  if(trans){shouldPlay.push(trans.from,trans.to);}
+  if(handoff)shouldPlay.push(handoff.from,handoff.to);
+  for(const n of shouldPlay){
+    const v=V[n];
+    if(v&&v.paused&&!v.ended&&v.getAttribute('src')&&v.readyState>=2&&holdProg==null){
+      watchdogResumes++;v.play().catch(()=>{});
+    }
+  }
+  // dual3: watchdog is VIDEO ONLY. Ambient resume is handled by the
+  // pause-event backoff above; resuming audio here caused play/pause
+  // flapping between the two screens.
+}
+setInterval(watchdog,250);
 
 /* ---- keyboard fallback ---- */
 addEventListener('keydown',e=>{
@@ -853,7 +1021,7 @@ function pollGamepad(){
   if(!pad)return;
   pad.buttons.forEach((b,i)=>{
     const down=b.pressed||b.value>0.5;
-    if(down&&!padPrev[i]&&PAD_MAP[i]){startAudioOnce();tryFullscreen();trigger(PAD_MAP[i]);}
+    if(down&&!padPrev[i]&&PAD_MAP[i]){claimAmbient();startAudioOnce();tryFullscreen();trigger(PAD_MAP[i]);}
     padPrev[i]=down;
   });
   const ax=pad.axes[0]||0,ay=pad.axes[1]||0;
@@ -888,7 +1056,9 @@ addEventListener('pointerdown',e=>{
   activePointers.add(e.pointerId);
   if(activePointers.size>1){pDown=null;clearTimeout(tapTimer);lastTap=0;return;} // multi-touch: cancel single-finger gesture
   pDown={id:e.pointerId,x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
-addEventListener('pointermove',e=>{if(pDown&&e.pointerId===pDown.id)plankton(e.clientX,e.clientY);});
+addEventListener('pointermove',e=>{if(pDown&&e.pointerId===pDown.id){plankton(e.clientX,e.clientY);
+  const dy=e.clientY-pDown.y; // intent preload: swipe direction known early
+  if(Math.abs(dy)>24&&Math.abs(dy)>Math.abs(e.clientX-pDown.x))ensureLoaded(dy<0?'spout':'dive');}});
 addEventListener('pointercancel',e=>{
   activePointers.delete(e.pointerId);
   if(pDown&&e.pointerId===pDown.id)pDown=null;});
@@ -904,6 +1074,7 @@ addEventListener('pointerup',e=>{
     if(t<callUntil){callStats.ignored++;clearTimeout(tapTimer);lastTap=0;return;} // spam taps during call: no call, no double-tap roll
     if(t-lastTap<0.32){clearTimeout(tapTimer);lastTap=0;trigger('roll');}
     else{lastTap=t;
+      ensureLoaded('roll'); // first tap may become double-tap roll
       tapTimer=setTimeout(()=>{trigger('blink');},300);}
   }
 });
@@ -912,6 +1083,7 @@ addEventListener('pointerup',e=>{
 let lastT=performance.now(),fpsEMA=60;
 function frame(){
   requestAnimationFrame(frame);
+  lastFrameAt=performance.now();
   const tms=performance.now(),dt=tms-lastT;lastT=tms;
   if(dt>0){fpsEMA=fpsEMA*0.95+(1000/Math.min(dt,250))*0.05;
     if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
@@ -921,7 +1093,16 @@ function frame(){
   // idle handoff (direct-video mode): standby frames identical during handle overlap
   if(state==='idle'&&!trans&&!handoff&&!glVisible){
     const v=V[idleCur];
-    if(v.currentTime>=IDLE_HANDOFF_T){
+    // standby loaded outside its 1.2s window (e.g. action interrupted
+    // preload, return resumed early in cycle): release it again
+    if(v.currentTime<IDLE_HANDOFF_T-1.2&&V[idleStandby].getAttribute('src'))
+      releaseVideo(idleStandby);
+    // standby loads only 1.2s before handoff (from HTTP cache), paused at 0
+    if(v.currentTime>=IDLE_HANDOFF_T-1.2&&!V[idleStandby].getAttribute('src')){
+      ensureLoaded(idleStandby).then(()=>{const sv=V[idleStandby];
+        if(sv.paused&&state==='idle')sv.currentTime=0;});
+    }
+    if(v.currentTime>=IDLE_HANDOFF_T&&V[idleStandby].readyState>=3){
       const to=idleStandby;
       V[to].currentTime=0; V[to].play().catch(()=>{});
       showLayer(to,0);
@@ -1022,7 +1203,8 @@ function frame(){
   if(DEBUG){
     const hud=document.getElementById('hud');hud.style.display='block';
     hud.textContent=`state=${state} cur=${cur} nxt=${nxt} gl=${glVisible} prog=${progT.toFixed(2)}\n`+
-      `decoders=${decodersPlaying()} maxDec=${stats.maxDecoders} fps=${fpsEMA.toFixed(1)} uploads=${uploads}\n`+
+      `decoders=${decodersPlaying()} loaded=${loadedNames().join(',')} maxDec=${stats.maxDecoders} fps=${fpsEMA.toFixed(1)} uploads=${uploads}\n`+
+      `vis=${document.visibilityState} focus=${document.hasFocus()} ambientOwner=${ambientOwner} ambPaused=${ambientEl.paused} ambTries=${ambientResumeTries} ambCircuit=${ambientCircuitOpen} wd=${watchdogResumes}\n`+
       Object.entries(V).map(([n,v])=>`${n}:${v.paused?'⏸':'▶'}${v.currentTime.toFixed(2)}`).join(' ');
   }
 }
@@ -1037,14 +1219,12 @@ function frame(){
   poster.style.opacity=0; setTimeout(()=>poster.remove(),700);
   requestAnimationFrame(frame);
   window.__ready=true;
-  // deferred warm-up: one decoder at a time, spaced out, only while idle,
-  // so first seconds of cruising never compete with warm-up decoding
+  // deferred HTTP-cache warm-up ONLY (fetch, no <video>, no decoder):
+  // trigger-time load then comes from cache. Sequential, idle-only.
   (async()=>{ await new Promise(r=>setTimeout(r,3500));
-    for(const name of ['idleB','spout','dive','roll']){
+    for(const name of ['spout','dive','roll']){
       while(state!=='idle'||trans||glFade)await new Promise(r=>setTimeout(r,500));
-      const v=V[name]; v.preload='auto';
-      try{await v.play();await waitFirstFrame(v,250);v.pause();
-        v.currentTime=0;}catch(e){}
+      try{const r=await fetch(CLIPS[name]);await r.arrayBuffer();}catch(e){}
       await new Promise(r=>setTimeout(r,700));
     } })();
   const auto=params.get('auto');
@@ -1065,6 +1245,7 @@ window.__rescue={trigger,starlight,state:()=>({state,cur,nxt,mode,progT,glVisibl
   release:()=>{holdProg=null;
     if(trans){trans.t0=now()-0.5*trans.dur;V[trans.from].play().catch(()=>{});V[trans.to].play().catch(()=>{});}
     if(state==='blink'){V.blink.play().catch(()=>{});V[idleCur].play().catch(()=>{});}}};
+} // end non-lite formal experience
 </script>
 </body>
 </html>
