@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=9">
+<link rel="preload" as="image" href="assets/poster.jpg?v=10">
 <style>
   html,body{margin:0;padding:0;height:100%;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=9" alt="">
+<img id="poster" src="assets/poster.jpg?v=10" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=9'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=10'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -124,7 +124,7 @@ void main(){
     alpha=1.0-smoothstep(th-0.14,th+0.14,field);
   } else {
     vec2 d=(uv-uMaskC)/uMaskR;
-    alpha=(1.0-smoothstep(0.28,1.0,length(d)))*uProg;
+    alpha=(1.0-smoothstep(0.50,1.0,length(d)))*uProg;
   }
   alpha*=edgeFade;
   vec3 col=mix(colA,colB,alpha);
@@ -729,8 +729,8 @@ function frame(){
         fadeOutGL().then(()=>{state='idle';});}}
     if(holdProg!=null){maskProg=1;if(!v.paused){v.pause();V[idleCur].pause();}}
     const drift=Math.min(Math.max((v.currentTime-BLINK_SEG.start)/seg,0),1);
-    gl.uniform2f(U.uMaskC,0.60+0.03*drift,0.52-0.03*drift);
-    gl.uniform2f(U.uMaskR,0.30,0.34);
+    gl.uniform2f(U.uMaskC,0.685+0.015*drift,0.495-0.015*drift);
+    gl.uniform2f(U.uMaskR,0.150,0.190);
     const a=ALIGN.blink;gl.uniform3f(U.uAlign,a.scale,a.dx,a.dy);
     progT=maskProg;
   }
