@@ -1,0 +1,1251 @@
+<!DOCTYPE html>
+<html lang="zh" style="background:#03263f">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>海蓝见鲸 · 双屏预览2</title>
+<meta name="description" content="海蓝见鲸 · 深海氛围互动作品">
+<meta name="theme-color" content="#03263f">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
+<link rel="preload" as="image" href="../assets/poster.jpg?v=20">
+<style>
+  html,body{margin:0;padding:0;height:100%;height:100dvh;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
+  video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
+  #gl{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;visibility:hidden;z-index:3;pointer-events:none}
+  #fx{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;pointer-events:none}
+  #poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;transition:opacity .6s}
+  #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre;z-index:5}
+</style>
+</head>
+<body>
+<img id="poster" src="../assets/poster.jpg?v=20" alt="">
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<div id="hud"></div>
+<audio id="ambient" loop preload="none"></audio>
+<script>
+'use strict';
+/* 纯视频版 v3（2026-12-30：12s 长待机 + 返回衔接修复）：
+   - 待机素材 whale_idle_v2.mp4：原片 0–4.75s（避开 4.75s 后冻结尾）中切对调 + 0.5s 溶解，
+     循环体 4.25s，文件首尾各带 0.5s 重叠把手帧（与循环另一端逐帧相同）。
+   - 常态渲染走 <video> 直显（硬件解码+合成器），WebGL 只在转场/眨眼蒙版时升起，
+     升起/落下各 130ms 与下层同一画面交叉淡化，避免色彩/帧跳变。
+   - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
+   - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
+   解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
+const ASSET_V='?v=24'; // preview-dual3: stable ambient owner, no audio watchdog; formal untouched // bump on every deploy: stale index/asset mix guard
+const CLIPS = {
+  idleA:'../assets/video/whale_idle_v5.mp4'+ASSET_V,
+  idleB:'../assets/video/whale_idle_v5.mp4'+ASSET_V,
+  blink:'../assets/video/whale_blink_web.mp4'+ASSET_V,
+  spout:'../assets/video/whale_spout_v4.mp4'+ASSET_V,
+  dive :'../assets/video/whale_dive_web.mp4'+ASSET_V,
+  roll :'../assets/video/whale_roll_v5.mp4'+ASSET_V
+};
+const ALIGN = {  // 触发侧对齐，v5 待机 refit（fit_align 待机帧 vs 动作首帧，MAE 22/16/18/17 -> 14/12/12/12）
+  blink:{scale:1.240, dx:+0.115, dy: 0.000},
+  spout:{scale:1.160, dx:-0.055, dy:-0.015},
+  dive :{scale:1.130, dx:-0.005, dy:+0.060},
+  roll :{scale:1.150, dx:+0.080, dy: 0.000}
+};
+/* 返回侧参数（fit_return.py 对新待机重算，2026-12-30）：
+   idleT=动作播放期间隐藏预定位的待机切入点（文件时间，含 0.5s 前把手）；
+   startBeforeEnd=动作结束前多少秒启动返回溶解；dur=溶解时长；
+   align=把待机帧拟合到动作尾帧的变换，溶解中缓动回恒等；
+   star=返回星光遮罩强度。换待机素材后重跑 fit_return.py 更新此表。 */
+const RETURN = {  // v5 待机 refit（fit_return.py，排除循环溶解区；dur/star 沿用 v4 调校）
+  spout:{idleT:1.500,  startBeforeEnd:0.29, dur:0.85, star:0.9,
+         align:{scale:0.970, dx:+0.055, dy:+0.010}},
+  dive :{idleT:1.667,  startBeforeEnd:0.29, dur:0.95, star:1.0,
+         align:{scale:1.010, dx:+0.040, dy:-0.065}},
+  roll :{idleT:5.083,  startBeforeEnd:0.30, dur:1.90, star:0,
+         align:{scale:1.060, dx: 0.000, dy:-0.020, rot:-0.105}}
+};
+const BLINK_SEG = {start:0.8, end:3.6};
+const IDLE_T0 = 0.5;          // v5: 7.21s 循环体在文件中的起点（首尾各 0.5s 把手帧）
+const IDLE_HANDOFF_T = 7.708; // 到此启动备用路（把手区逐帧相同，零重影交接）
+const params = new URLSearchParams(location.search);
+const DEBUG = params.has('debug');
+const STILL = params.has('still');   // 截图用：冻结粒子时钟
+const LITE = params.get('lite')==='1'; // 双屏副屏轻量模式：只有待机视频
+if(LITE){
+  /* Second-screen lite mode: ONE idle video, nothing else. No WebGL,
+     particles, audio, fullscreen, warmup or gestures -- decoder and
+     audio-focus footprint is a single playing clip. Loop uses the
+     handle frames: seek 8.158 -> 0.95 (frame-identical) via rAF. */
+  document.getElementById('gl').remove();
+  document.getElementById('fx').remove();
+  document.getElementById('ambient').remove();
+  const v=document.createElement('video');
+  v.src=CLIPS.idleA; v.muted=true; v.playsInline=true; v.preload='auto';
+  v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
+  v.className='stage'; v.style.zIndex=1;
+  v.style.visibility='visible'; v.style.opacity=1;
+  document.body.appendChild(v);
+  let seeks=0;
+  v.addEventListener('loadedmetadata',()=>{v.currentTime=IDLE_T0;});
+  const tryPlay=()=>v.play().catch(()=>{});
+  v.addEventListener('canplay',tryPlay,{once:true});
+  addEventListener('pointerdown',tryPlay); // autoplay blocked: tap resumes, no fullscreen/audio
+  v.addEventListener('playing',()=>{
+    const p=document.getElementById('poster');
+    if(p){p.style.opacity=0;setTimeout(()=>p.remove(),700);}
+    window.__ready=true;
+  },{once:true});
+  let liteResumeAt=0;
+  function liteTick(){
+    // dual2: never stay paused because this screen lost focus.
+    // Car browser marks the non-focused screen hidden; video must keep
+    // swimming (it is visibly on). Watchdog resumes unexpected pauses.
+    if(v.paused&&v.readyState>=2&&performance.now()-liteResumeAt>800){
+      liteResumeAt=performance.now();tryPlay();}
+    if(!v.paused&&v.currentTime>=IDLE_HANDOFF_T+0.45){v.currentTime=IDLE_T0+0.45;seeks++;}
+    if(DEBUG){
+      const hud=document.getElementById('hud');hud.style.display='block';
+      hud.textContent=`lite=1 loaded=1 playing=${v.paused?0:1} paused=${v.paused} t=${v.currentTime.toFixed(2)} seeks=${seeks} vis=${document.visibilityState} focus=${document.hasFocus()}`;
+    }
+  }
+  (function liteLoop(){requestAnimationFrame(liteLoop);liteTick();})();
+  setInterval(liteTick,120); // rAF throttled if browser marks screen background
+  window.__dual={lite:true,stats:()=>({lite:true,loaded:['idleA'],
+    playing:v.paused?[]:['idleA'],t:+v.currentTime.toFixed(2),seeks,
+    videos:document.querySelectorAll('video').length,
+    canvases:document.querySelectorAll('canvas').length})};
+}else{
+
+/* ---------- video elements (stage layers) ---------- */
+const V = {};
+for (const [name,src] of Object.entries(CLIPS)){
+  const v=document.createElement('video');
+  /* dual-screen: ONLY idleA starts loaded. Paused-but-loaded videos may
+     hold hardware decoder sessions (Android Chromium); formal held ~5,
+     two screens ~10 -> one froze. Others load on demand, release after. */
+  if(name==='idleA')v.src=src;
+  v.muted=true; v.playsInline=true; v.preload=name==='idleA'?'auto':'none';
+  v.setAttribute('playsinline',''); v.setAttribute('webkit-playsinline','');
+  v.className='stage';
+  v.style.zIndex = name.startsWith('idle') ? 1 : 2;
+  document.body.appendChild(v); V[name]=v;
+}
+function showLayer(name,opacity=1){const v=V[name];v.style.visibility='visible';v.style.opacity=opacity;}
+function hideLayer(name){const v=V[name];v.style.opacity=0;v.style.visibility='hidden';}
+/* ---------- decoder discipline (dual-screen preview) ---------- */
+const loadPromises={};
+function loadedNames(){return Object.entries(V).filter(([,v])=>v.getAttribute('src')).map(([n])=>n);}
+function ensureLoaded(name){
+  const v=V[name];
+  if(v.getAttribute('src')&&v.readyState>=3)return Promise.resolve(true);
+  if(loadPromises[name])return loadPromises[name];
+  loadPromises[name]=new Promise(res=>{
+    let done=false;const fin=ok=>{if(!done){done=true;delete loadPromises[name];res(ok);}};
+    v.addEventListener('canplay',()=>fin(true),{once:true});
+    v.addEventListener('error',()=>fin(false),{once:true});
+    setTimeout(()=>fin(v.readyState>=2),3000);
+    if(!v.getAttribute('src')){v.preload='auto';v.src=CLIPS[name];}
+    v.load();
+  });
+  return loadPromises[name];
+}
+function releaseVideo(name){
+  const v=V[name];
+  try{v.pause();v.removeAttribute('src');v.load();}catch(e){}
+  delete loadPromises[name];
+}
+window.__dual={lite:false,ensureLoaded,releaseVideo,watchdog:()=>({resumes:watchdogResumes,ambientOwner,ambientTries:ambientResumeTries,ambientCircuit:ambientCircuitOpen,claimAmbient,vis:document.visibilityState,focus:document.hasFocus()}),
+  stats:()=>({lite:false,loaded:loadedNames(),
+    playing:Object.entries(V).filter(([,v])=>!v.paused&&!v.ended).map(([n])=>n),
+    ready:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,v.readyState]))})};
+
+/* ---------- WebGL (transitions + blink mask only) ---------- */
+const canvas=document.getElementById('gl');
+const glOpts={antialias:false,alpha:false,preserveDrawingBuffer:params.has('shot')};
+const gl=canvas.getContext('webgl2',glOpts)||canvas.getContext('webgl',glOpts);
+const IS_GL2=typeof WebGL2RenderingContext!=='undefined'&&gl instanceof WebGL2RenderingContext;
+const VS=`attribute vec2 p;varying vec2 uv;void main(){uv=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}`;
+const FS=`
+precision highp float;varying vec2 uv;
+uniform sampler2D texA,texB;
+uniform float uProg,uTime,uMode,uDirY;
+uniform vec3 uAlign;uniform float uRot;
+uniform vec2 uCoverS,uCoverO;
+uniform vec2 uMaskC,uMaskR;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=0.5,s=0.;for(int i=0;i<3;i++){s+=a*noise(p);p*=2.03;a*=0.5;}return s;}
+vec2 cover(vec2 u){return u*uCoverS+uCoverO;}
+vec2 alignB(vec2 u){vec2 p=(u-0.5)/uAlign.x;p.x*=2.3333;
+  float c=cos(uRot),s=sin(uRot);p=mat2(c,-s,s,c)*p;p.x/=2.3333;
+  return p+0.5-vec2(uAlign.y,uAlign.z);}
+void main(){
+  vec2 u=cover(uv);
+  float n=fbm(vec2(uv.x*11.0,uv.y*6.0)+vec2(uTime*0.03,-uTime*0.05));
+  float caustic=pow(1.0-abs(2.0*n-1.0),3.0);
+  float amp=sin(clamp(uProg,0.,1.)*3.14159);
+  vec2 distort=vec2(noise(uv*9.0+uTime*0.2)-0.5,noise(uv*9.0+7.3-uTime*0.15)-0.5)*0.022*amp;
+  vec3 colA=texture2D(texA,u+distort).rgb;
+  vec2 bUv=alignB(uv);
+  vec3 colB=texture2D(texB,cover(bUv)-distort).rgb;
+  vec2 eDist=min(bUv,1.0-bUv);
+  float edgeFade=smoothstep(-0.02,0.06,min(eDist.x,eDist.y));
+  float alpha;
+  if(uMode<0.5){ alpha=0.0; }
+  else if(uMode<1.5){
+    float field=n*0.75+(uv.y-0.5)*uDirY*0.45+0.125;
+    float th=uProg*1.25-0.125;
+    // v7 fix: alpha must go 0->1 as prog 0->1 (A dissolves into B).
+    // The old smoothstep(th,field) ran B->A: instant cut to B at dissolve
+    // start, drift back to A, then a hard snap to B at finish. Latent since
+    // the first preview; v6 belly->cruise return exposed it fully.
+    alpha=1.0-smoothstep(th-0.14,th+0.14,field);
+  } else {
+    vec2 d=(uv-uMaskC)/uMaskR;
+    alpha=(1.0-smoothstep(0.50,1.0,length(d)))*uProg;
+  }
+  alpha*=edgeFade;
+  vec3 col=mix(colA,colB,alpha);
+  float band=alpha*(1.0-alpha)*4.0;
+  col+=band*caustic*vec3(0.02,0.09,0.13)*amp;
+  gl_FragColor=vec4(col,1.0);
+}`;
+function sh(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;}
+const prog=gl.createProgram();
+gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);gl.useProgram(prog);
+const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const locP=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(locP);
+gl.vertexAttribPointer(locP,2,gl.FLOAT,false,0,0);
+const U={};['texA','texB','uProg','uTime','uMode','uDirY','uAlign','uRot','uCoverS','uCoverO','uMaskC','uMaskR']
+  .forEach(n=>U[n]=gl.getUniformLocation(prog,n));
+gl.uniform1i(U.texA,0);gl.uniform1i(U.texB,1);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+
+const TEX={},lastUpload={};
+for(const name of Object.keys(CLIPS)){
+  const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  const wrap=IS_GL2?gl.MIRRORED_REPEAT:gl.CLAMP_TO_EDGE;
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wrap);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([3,38,63,255]));
+  TEX[name]=t;lastUpload[name]=-1;
+}
+let uploads=0;
+function upload(name,unit){
+  const v=V[name];gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,TEX[name]);
+  if(v.readyState>=2 && v.currentTime!==lastUpload[name]){
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
+    lastUpload[name]=v.currentTime;uploads++;
+  }
+}
+const fx=document.getElementById('fx'),fctx=fx.getContext('2d');
+let coverS=[1,1],coverO=[0,0]; // cover transform, for blink eye pinning
+const IDLE_EYE=[[0.5,.7024,.4083],[1,.6690,.4181],[1.5,.6714,.4208],[2,.6708,.4139],[2.5,.6726,.4069],[3,.6762,.4153],[3.5,.6786,.4097],[4,.6810,.4042],[4.5,.6839,.3986],[5,.6851,.4097],[5.5,.6863,.4111],[6,.6857,.4208],[6.5,.6905,.4222],[7,.6917,.4208],[7.5,.6964,.4111]];
+const BLINK_EYE=[[0.8,.5333,.4319],[1,.5399,.4306],[1.2,.5405,.4403],[1.4,.5458,.4458],[1.6,.5530,.4528],[1.8,.5577,.4611],[2,.5625,.4653],[2.2,.5673,.4708],[2.4,.5702,.4778],[2.6,.5744,.4889],[2.8,.5804,.5000],[3,.5839,.5069],[3.2,.5899,.5125],[3.4,.5935,.5111],[3.6,.6006,.5069]];
+function eyeAt(tab,t){if(t<=tab[0][0])return[tab[0][1],tab[0][2]];for(let i=1;i<tab.length;i++){if(t<=tab[i][0]){const a=tab[i-1],b=tab[i],k=(t-a[0])/(b[0]-a[0]);return[a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k];}}const l=tab[tab.length-1];return[l[1],l[2]];}
+let fxDpr=1;
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,1.5);
+  let w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+  const cap=1920; if(w>cap){h=Math.round(h*cap/w);w=cap;}
+  canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);
+  const va=1680/720,ca=w/h;let sx=1,sy=1,ox=0,oy=0;
+  if(ca>va){sy=va/ca;oy=(1-sy)/2;}else{sx=ca/va;ox=(1-sx)/2;}
+  gl.uniform2f(U.uCoverS,sx,sy);gl.uniform2f(U.uCoverO,ox,oy);coverS=[sx,sy];coverO=[ox,oy];
+  fxDpr=dpr;fx.width=Math.round(innerWidth*dpr);fx.height=Math.round(innerHeight*dpr);
+  fctx.setTransform(dpr,0,0,dpr,0,0);
+}
+addEventListener('resize',resize);resize();
+
+/* ---------- state machine ---------- */
+let cur='idleA', nxt=null, mode=0, progT=0, dirY=0;
+let state='idle';               // idle | toAction | action | toIdle | blink
+let trans=null;
+let alignSettle=null;           // post-dissolve align easing tail (trigger side)
+let activeAction=null, idleCur='idleA', idleStandby='idleB';
+let handoff=null;               // {from,to,t0} direct-video opacity crossfade (identical frames)
+let blinkSwap=null;             // {to,t0} GL-mode idle swap after handle overlap
+let glVisible=false, glFade=null; // {t0,from,to,res}
+const stats={transitions:[],frameTimes:[],maxDecoders:0};
+const now=()=>performance.now()/1000;
+function decodersPlaying(){return Object.values(V).filter(v=>!v.paused&&!v.ended).length;}
+function waitSeeked(v,timeout=350){
+  // Quick re-trigger after return: currentTime=0 seek may still be pending;
+  // playing before it lands flashes the action's last frame (e.g. belly).
+  return new Promise(res=>{
+    if(!v.seeking)return res();
+    let done=false;const fin=()=>{if(!done){done=true;res();}};
+    v.addEventListener('seeked',fin,{once:true});
+    setTimeout(fin,timeout);
+  });
+}
+function waitFirstFrame(v,timeout=180){
+  return new Promise(res=>{
+    let done=false;const fin=()=>{if(!done){done=true;res();}};
+    if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(()=>fin());
+    else v.addEventListener('playing',fin,{once:true});
+    setTimeout(fin,timeout);
+  });
+}
+function drawGL(){
+  gl.uniform1f(U.uProg,progT);gl.uniform1f(U.uTime,now());
+  gl.uniform1f(U.uMode,mode);gl.uniform1f(U.uDirY,dirY);
+  upload(cur,0);
+  if(nxt)upload(nxt,1); else upload(cur,1);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+/* Raise GL over the identical video frame underneath, 130ms crossfade. */
+function bringUpGL(fromName){
+  cur=fromName; mode=0; progT=0; nxt=null;
+  gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);
+  drawGL();
+  canvas.style.visibility='visible';
+  return new Promise(res=>{glFade={t0:now(),from:0,to:1,res};glVisible=true;});
+}
+/* Lower GL revealing the identical video frame underneath. */
+function fadeOutGL(){
+  return new Promise(res=>{glFade={t0:now(),from:1,to:0,res:()=>{
+    canvas.style.visibility='hidden';canvas.style.opacity=0;glVisible=false;res();}};});
+}
+function startTransition(to,{dur=0.5,dir=0,align=null,alignDur=null,onDone=null}={}){
+  const from=cur; nxt=to; mode=1; dirY=dir; progT=0;
+  trans={from,to,t0:now(),dur,onDone,alignFrom:align,alignDur:alignDur??(dur+0.7)};
+  stats.transitions.push({from,to,dur,at:now()});
+}
+function finishTransition(){
+  const t=trans; trans=null;
+  // v7 fix: trigger-side align eases over dur+0.7s, longer than the dissolve.
+  // Snapping GL off at dissolve end jumped scale ~1.10->1.0 in one frame
+  // (spout/dive/roll start jump). Keep GL drawing the aligned B frame
+  // (mode=1, prog=1) until align reaches identity, then fade GL out.
+  if(t.alignFrom&&t.alignDur>t.dur){
+    alignSettle={from:t.from,to:t.to,t0:t.t0,dur:t.alignDur,align:t.alignFrom};
+    cur=t.from; nxt=t.to; mode=1; progT=1;
+  }else{cur=t.to; nxt=null; mode=0; progT=0;}
+  if(t.onDone)t.onDone(t.from,t.to);
+}
+function finishAlignSettle(){
+  if(!alignSettle)return;
+  cur=alignSettle.to; nxt=null; mode=0; progT=0; alignSettle=null;
+  gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);
+}
+function finishHandoff(){
+  if(!handoff)return;
+  const {from,to}=handoff; handoff=null;
+  showLayer(to,1); hideLayer(from);
+  releaseVideo(from);   // old idle decoder freed; standby reloads next cycle
+  idleCur=to; idleStandby=from;
+}
+async function trigger(name){
+  if(name==='blink')return whaleCall(); // single tap: sound only, no visual
+  if(state!=='idle'||trans||glFade)return false;
+  if(handoff)finishHandoff();
+  const v=V[name]; state='toAction'; activeAction=name; sfx(name); v.playbackRate=1; spoutMasked=false; rollMasked=false;
+  if(V[idleStandby].getAttribute('src'))releaseVideo(idleStandby); // action supersedes handoff preload
+  if(name==='spout')starlight(1,1); else if(name==='dive')starlight(-1,1);
+  else if(name!=='roll')starlight(0,0.85); // roll: single starlight band later, no bursts
+  await ensureLoaded(name); // starlight already up; idle keeps playing meanwhile
+  if(state!=='toAction')return false;
+  if(v.currentTime>0.05)v.currentTime=0;
+  await waitSeeked(v);
+  try{await v.play();}catch(e){}
+  await waitFirstFrame(v);
+  await bringUpGL(idleCur);
+  startTransition(name,{dur:(name==='roll'?0.55:0.45),dir:name==='spout'?1:name==='dive'?-1:0,
+    align:ALIGN[name],onDone:async()=>{
+      state='action';
+      showLayer(name,1);                    // action continues as direct video
+      const idle=V[idleCur]; idle.pause(); idle.currentTime=RETURN[name].idleT; hideLayer(idleCur);
+      if(!alignSettle)await fadeOutGL();    // else frame loop fades GL after align settles
+    }});
+  return true;
+}
+async function returnToIdle(){
+  const name=activeAction, idle=V[idleCur], R=RETURN[name];
+  state='toIdle';
+  if(alignSettle)finishAlignSettle();       // safety: never stack GL phases
+  // 星光遮罩在溶解前升起，覆盖切换点（沿鲸身分布，非一排气泡）
+  if(name==='spout')starlight(-1,R.star); else if(name==='dive')starlight(1,R.star);
+  else if(name!=='roll')starlight(0,R.star); // roll band already peaking
+  // 先升 GL（与下层动作画面相同），再启动已预定位的待机，
+  // 使溶解开始时待机恰在拟合切入点 idleT 附近，无 seek 顿挫。
+  await bringUpGL(name);
+  await waitSeeked(idle);
+  try{await idle.play();}catch(e){}
+  await waitFirstFrame(idle);
+  startTransition(idleCur,{dur:R.dur,align:R.align,alignDur:R.dur,
+    dir:name==='spout'?-1:name==='dive'?1:0,onDone:async()=>{
+    showLayer(idleCur,1);
+    const v=V[name]; v.playbackRate=1; hideLayer(name); releaseVideo(name); // free decoder session
+    activeAction=null;
+    await fadeOutGL();
+    state='idle';
+  }});
+}
+async function triggerBlink(){
+  state='blink'; activeAction='blink'; sfx('blink');
+  sonar(innerWidth*0.62,innerHeight*0.5);
+  sparkle(innerWidth*0.62,innerHeight*0.48,26);
+  const v=V.blink; if(Math.abs(v.currentTime-BLINK_SEG.start)>0.05)v.currentTime=BLINK_SEG.start;
+  try{await v.play();}catch(e){}
+  await waitFirstFrame(v);
+  await bringUpGL(idleCur);
+  nxt='blink'; mode=2; blinkPhase='in'; blinkT0=now();
+  stats.transitions.push({from:cur,to:'blink(mask)',dur:0.35,at:now()});
+  return true;
+}
+let blinkPhase=null,blinkT0=0,holdProg=null,spoutMasked=false,rollMasked=false;
+
+/* ---------- particles: starlight + quality bubbles (sprites, rAF only while alive) ---------- */
+function makeSprite(size,draw){
+  const c=document.createElement('canvas');c.width=c.height=size;
+  draw(c.getContext('2d'),size);return c;
+}
+function starSprite(rgb){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2;
+    let gr=g.createRadialGradient(c,c,0,c,c,c);
+    gr.addColorStop(0,`rgba(${rgb},0.85)`);gr.addColorStop(0.18,`rgba(${rgb},0.35)`);
+    gr.addColorStop(0.5,`rgba(${rgb},0.08)`);gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.fillRect(0,0,s,s);
+    // 4-point flare
+    for(const rot of [0,Math.PI/2]){
+      g.save();g.translate(c,c);g.rotate(rot);
+      const lg=g.createLinearGradient(-c,0,c,0);
+      lg.addColorStop(0,`rgba(${rgb},0)`);lg.addColorStop(0.5,`rgba(255,255,255,0.75)`);
+      lg.addColorStop(1,`rgba(${rgb},0)`);
+      g.fillStyle=lg;g.beginPath();
+      g.moveTo(-c,0);g.quadraticCurveTo(0,-s*0.022,c,0);g.quadraticCurveTo(0,s*0.022,-c,0);g.fill();
+      g.restore();
+    }
+    gr=g.createRadialGradient(c,c,0,c,c,s*0.09);
+    gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.beginPath();g.arc(c,c,s*0.09,0,7);g.fill();
+  });
+}
+function bubbleSprite(soft){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2,r=s*0.42;
+    // body: faint refraction tint, brighter at lower rim (bounce light)
+    let gr=g.createRadialGradient(c-r*0.3,c-r*0.35,r*0.1,c,c,r);
+    gr.addColorStop(0,'rgba(190,235,255,0.03)');
+    gr.addColorStop(0.75,'rgba(160,220,255,0.05)');
+    gr.addColorStop(0.95,'rgba(200,245,255,0.20)');
+    gr.addColorStop(1,'rgba(220,250,255,0.32)');
+    g.fillStyle=gr;g.beginPath();g.arc(c,c,r,0,7);g.fill();
+    // rim ring with iridescent tint variation
+    g.lineWidth=soft?5:2.2;
+    const rg=g.createLinearGradient(c-r,c-r,c+r,c+r);
+    rg.addColorStop(0,'rgba(255,255,255,0.85)');
+    rg.addColorStop(0.35,'rgba(170,230,255,0.35)');
+    rg.addColorStop(0.65,'rgba(255,215,170,0.30)');
+    rg.addColorStop(1,'rgba(190,240,255,0.70)');
+    g.strokeStyle=rg;g.beginPath();g.arc(c,c,r-g.lineWidth/2,0,7);g.stroke();
+    if(!soft){
+      // specular highlight: soft dot + arc
+      gr=g.createRadialGradient(c-r*0.42,c-r*0.48,0,c-r*0.42,c-r*0.48,r*0.34);
+      gr.addColorStop(0,'rgba(255,255,255,0.95)');gr.addColorStop(1,'rgba(255,255,255,0)');
+      g.fillStyle=gr;g.beginPath();g.arc(c-r*0.42,c-r*0.48,r*0.34,0,7);g.fill();
+      g.strokeStyle='rgba(255,255,255,0.55)';g.lineWidth=2.6;g.lineCap='round';
+      g.beginPath();g.arc(c,c,r*0.78,Math.PI*1.05,Math.PI*1.45);g.stroke();
+      // lower bounce crescent
+      g.strokeStyle='rgba(190,240,255,0.40)';g.lineWidth=2;
+      g.beginPath();g.arc(c,c,r*0.82,Math.PI*0.15,Math.PI*0.55);g.stroke();
+    }
+  });
+}
+const SPR={starGold:starSprite('255,205,120'),starCyan:starSprite('150,230,255'),
+           bubble:bubbleSprite(false),bubbleSoft:bubbleSprite(true)};
+let parts=[],fxRunning=false;
+const fxNow=()=>STILL?1000:now();
+function gauss(){return (Math.random()+Math.random()+Math.random()-1.5)/1.5;}
+function fxLoop(){
+  fctx.clearRect(0,0,innerWidth,innerHeight);
+  const t=fxNow();
+  parts=parts.filter(p=>t-p.t0<p.life);
+  for(const p of parts){
+    const k=(t-p.t0)/p.life; if(k<0||k>=1)continue;
+    const env=Math.sin(Math.min(k,1)*Math.PI);
+    if(p.kind==='star'){
+      const age=t-p.t0;
+      const x=p.x+p.vx*age+Math.sin(t*p.wob+p.ph)*6, y=p.y+p.vy*age;
+      const tw=0.55+0.45*Math.sin(t*p.tw+p.ph*3);
+      const s=p.r*2*(0.8+0.35*env);
+      fctx.globalAlpha=Math.min(1,env*tw*p.a);
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='rstar'){
+      const age=t-p.t0;
+      const x=p.x+p.vx*age+Math.sin(t*p.wob+p.ph)*4, y=p.y+p.vy*age;
+      const tw=0.72+0.28*Math.sin(t*p.tw+p.ph*3);   // slow, shallow twinkle
+      const s=p.r*2*(0.85+0.3*env);
+      fctx.globalAlpha=Math.min(1,Math.pow(env,1.4)*tw*p.a);
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='bubble'){
+      const age=t-p.t0;
+      const x=p.x+Math.sin(t*p.wob+p.ph)*10, y=p.y+p.vy*age;
+      const s=p.r*2*(0.85+0.3*k);
+      fctx.globalAlpha=env*p.a;
+      fctx.drawImage(p.spr,x-s/2,y-s/2,s,s);
+    }else if(p.kind==='ring'){
+      const r=20+k*Math.min(innerWidth,innerHeight)*0.55;
+      fctx.globalAlpha=(1-k)*0.26;
+      fctx.beginPath();fctx.arc(p.x,p.y,r,0,7);
+      fctx.strokeStyle='rgba(170,235,255,1)';fctx.lineWidth=2.5*(1-k)+0.5;fctx.stroke();
+    }
+  }
+  fctx.globalAlpha=1;
+  if(parts.length){requestAnimationFrame(fxLoop);}
+  else{fxRunning=false;fctx.clearRect(0,0,innerWidth,innerHeight);}
+}
+function fxKick(){if(!fxRunning){fxRunning=true;requestAnimationFrame(fxLoop);}}
+/* Dreamy masking: golden-cyan starlight + a few quality bubbles, spread along the
+   whale's body band (not a uniform curtain), staggered so coverage peaks at the switch. */
+/* Roll-only premium starlight (2026-12-31, Rena): ONE continuous band
+   instead of three bursts. Fine soft-glow stars in 3 depth layers,
+   slow twinkle, drift along the belly diagonal, spawn density peaking
+   at the return dissolve midpoint (max pose difference), then decay.
+   Spout/dive keep the shared starlight() untouched. */
+function softStarSprite(rgb){
+  return makeSprite(128,(g,s)=>{
+    const c=s/2;
+    let gr=g.createRadialGradient(c,c,0,c,c,c);
+    gr.addColorStop(0,'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.10,`rgba(${rgb},0.55)`);
+    gr.addColorStop(0.35,`rgba(${rgb},0.16)`);
+    gr.addColorStop(0.70,`rgba(${rgb},0.04)`);
+    gr.addColorStop(1,`rgba(${rgb},0)`);
+    g.fillStyle=gr;g.fillRect(0,0,s,s);
+    for(const rot of [0,Math.PI/2]){ // faint, short flare only
+      g.save();g.translate(c,c);g.rotate(rot);
+      const lg=g.createLinearGradient(-c*0.55,0,c*0.55,0);
+      lg.addColorStop(0,`rgba(${rgb},0)`);
+      lg.addColorStop(0.5,'rgba(255,255,255,0.35)');
+      lg.addColorStop(1,`rgba(${rgb},0)`);
+      g.fillStyle=lg;g.beginPath();
+      g.moveTo(-c*0.55,0);g.quadraticCurveTo(0,-s*0.012,c*0.55,0);
+      g.quadraticCurveTo(0,s*0.012,-c*0.55,0);g.fill();g.restore();
+    }
+  });
+}
+const RSPR={gold:softStarSprite('255,214,150'),cyan:softStarSprite('165,228,255'),
+            warm:softStarSprite('255,190,140')};
+function rollStarBand(){
+  const W=innerWidth,H=innerHeight,t0=fxNow();
+  const N=135;
+  for(let i=0;i<N;i++){
+    const layer=Math.random()<0.45?0:Math.random()<0.65?1:2; // far/mid/near
+    const depth=[0.25,0.55,1][layer];
+    const fx=0.52+gauss()*0.34;                    // along body, head right
+    const x=W*Math.min(0.97,Math.max(0.03,fx));
+    const y=H*(0.64-0.34*fx)+gauss()*H*0.12;       // belly diagonal
+    parts.push({kind:'rstar',
+      spr:Math.random()<0.5?RSPR.gold:Math.random()<0.7?RSPR.cyan:RSPR.warm,
+      // spawn density peaks ~2.7s in = return dissolve midpoint
+      t0:t0+Math.min(3.6,Math.max(0,2.0+gauss()*1.25)),
+      life:2.4+Math.random()*1.4,x,y,
+      vx:(5+Math.random()*13)*depth, vy:-(3+Math.random()*9)*depth,
+      r:[1.4+Math.random()*1.3,2.6+Math.random()*1.8,4.8+Math.random()*3.0][layer],
+      a:[0.38,0.58,0.82][layer],
+      tw:0.55+Math.random()*0.85, wob:0.35+Math.random()*0.5, ph:Math.random()*7});
+  }
+  fxKick();
+}
+function starlight(dir,strength=1){
+  const W=innerWidth,H=innerHeight,t0=fxNow()-(STILL?0.5:0);
+  const nStar=Math.round(140*strength), nBub=Math.round(46*strength);
+  for(let i=0;i<nStar;i++){
+    const depth=Math.random();                 // 0 far .. 1 near
+    parts.push({kind:'star',spr:Math.random()<0.45?SPR.starGold:SPR.starCyan,
+      t0:t0+Math.random()*0.35,life:1.1+Math.random()*0.9,
+      x:W*0.5+gauss()*W*0.40, y:H*0.48+gauss()*H*0.24,
+      vx:gauss()*14, vy:dir===0?gauss()*12:dir*-(26+Math.random()*46)*(0.5+depth),
+      r:7+depth*20+Math.random()*6, a:0.5+depth*0.55,
+      tw:2.2+Math.random()*3.4, wob:0.7+Math.random()*1.2, ph:Math.random()*7});
+  }
+  for(let i=0;i<nBub;i++){
+    const depth=Math.random();
+    const big=depth>0.82;
+    parts.push({kind:'bubble',spr:big?SPR.bubbleSoft:SPR.bubble,
+      t0:t0+Math.random()*0.3,life:1.2+Math.random()*0.7,
+      x:W*0.5+gauss()*W*0.38, y:H*0.5+gauss()*H*0.26+(dir>0?H*0.10:dir<0?-H*0.10:0),
+      vy:dir===0?-(18+Math.random()*26):dir*-(H*(0.16+Math.random()*0.20))*(0.6+depth*0.7),
+      r:big?22+Math.random()*18:4+depth*11, a:big?0.42:0.65+depth*0.35,
+      wob:1.2+Math.random()*2.2, ph:Math.random()*7});
+  }
+  fxKick();
+}
+function sparkle(x,y,n){
+  const t0=fxNow()-(STILL?0.5:0);
+  for(let i=0;i<n;i++){
+    const a=Math.random()*7,s=16+Math.random()*70;
+    parts.push({kind:'star',spr:Math.random()<0.5?SPR.starGold:SPR.starCyan,
+      t0:t0+Math.random()*0.18,life:0.9+Math.random()*0.8,x,y,
+      vx:Math.cos(a)*s,vy:Math.sin(a)*s-14,r:4+Math.random()*10,a:0.5+Math.random()*0.5,
+      tw:2.5+Math.random()*3,wob:1,ph:Math.random()*7});
+  }
+  fxKick();
+}
+function sonar(x,y){const t0=fxNow()-(STILL?0.5:0);
+  for(let i=0;i<3;i++)parts.push({kind:'ring',t0:t0+i*0.22,life:1.6,x,y});fxKick();}
+function plankton(x,y){
+  const t0=fxNow();
+  for(let i=0;i<2;i++)parts.push({kind:'star',spr:Math.random()<0.4?SPR.starGold:SPR.starCyan,
+    t0,life:1.2+Math.random()*0.8,
+    x:x+(Math.random()-0.5)*34,y:y+(Math.random()-0.5)*34,
+    vx:(Math.random()-0.5)*20,vy:-8-Math.random()*16,
+    r:3.5+Math.random()*6,a:0.45+Math.random()*0.4,tw:2.5+Math.random()*3,wob:1,ph:Math.random()*7});
+  fxKick();
+}
+
+
+/* ================= formal additions: audio / gamepad (no visible UI) =================
+   Visual + transition core above is the verified v7 build, unchanged.
+   Continuous ambient audio is carried by an <audio> element (car-browser
+   unified pause/resume); the loop is synthesized at runtime, no external
+   files. One-shot interaction sounds are WebAudio synthesis. */
+/* Fixed gentle levels; volume is controlled by the car / device. */
+const MASTER_LEVEL=0.72, AMBIENT_LEVEL=0.44;
+const $=id=>document.getElementById(id);
+addEventListener('orientationchange',()=>setTimeout(resize,120));
+if(window.visualViewport)visualViewport.addEventListener('resize',resize);
+
+/* ---- true fullscreen, no visible UI (2026-12-31, Rena in-car test) ----
+   The car browser's own fullscreen button only expands the page inside
+   the browser window; the car's bottom status bar (seats/AC) stays.
+   Page-level Fullscreen API (what the removed settings-panel button
+   used in formal v1) is what hides system bars. So: request it on the
+   first user interaction (transient activation), silently, without
+   touching the gesture itself. If the user exits fullscreen we do NOT
+   fight them on every tap: fsWanted flips off, and re-entry is a
+   deliberate hidden gesture -- long-press the top-right corner for
+   800ms (or press F). No orientation lock (official checklist SA-1:
+   do not lock screen direction). Failure = stay in the visible area,
+   fully playable, retry on next interaction. */
+let fsWanted=true,fsAttempts=0,fsEntered=0,fsLastError='';
+const fsActive=()=>!!(document.fullscreenElement||document.webkitFullscreenElement);
+function tryFullscreen(){
+  if(fsActive()||!fsWanted)return;
+  const el=document.documentElement;
+  const req=el.requestFullscreen||el.webkitRequestFullscreen;
+  if(!req){fsLastError='unsupported';return;}
+  fsAttempts++;
+  const bare=()=>{try{const q=req.call(el);
+      if(q&&q.catch)q.catch(e=>{fsLastError=String((e&&e.name)||e);});}
+    catch(e){fsLastError=String((e&&e.name)||e);}};
+  try{
+    const p=req.call(el,{navigationUI:'hide'});
+    if(p&&p.catch)p.catch(()=>bare()); // options object rejected: retry bare
+  }catch(e){bare();} // older engines throw on the options argument
+}
+const fsOnChange=()=>{
+  setTimeout(resize,60);
+  if(fsActive())fsEntered++;
+  else if(fsEntered>0)fsWanted=false; // user exited: do not fight them
+};
+document.addEventListener('fullscreenchange',fsOnChange);
+document.addEventListener('webkitfullscreenchange',fsOnChange);
+document.addEventListener('fullscreenerror',()=>{fsLastError='fullscreenerror';});
+document.addEventListener('webkitfullscreenerror',()=>{fsLastError='fullscreenerror';});
+/* first-interaction entry; single-pointer only so system multi-touch
+   gestures (e.g. three-finger swipe) never re-trigger fullscreen */
+let fsPointers=0,fsCornerTimer=null,fsCornerStart=null;
+addEventListener('pointerdown',e=>{
+  fsPointers++;
+  if(fsPointers===1&&e.clientX>innerWidth-120&&e.clientY<120){
+    fsCornerStart={x:e.clientX,y:e.clientY};
+    fsCornerTimer=setTimeout(()=>{fsWanted=true;tryFullscreen();},800);
+  }
+},{capture:true});
+addEventListener('pointermove',e=>{
+  if(fsCornerStart&&Math.hypot(e.clientX-fsCornerStart.x,e.clientY-fsCornerStart.y)>14){
+    clearTimeout(fsCornerTimer);fsCornerStart=null;}
+},{capture:true});
+addEventListener('pointerup',e=>{
+  const single=fsPointers===1;
+  fsPointers=Math.max(0,fsPointers-1);
+  clearTimeout(fsCornerTimer);fsCornerStart=null;
+  if(single)tryFullscreen(); // same activation; gesture handler still runs
+},{capture:true});
+addEventListener('pointercancel',()=>{
+  fsPointers=Math.max(0,fsPointers-1);
+  clearTimeout(fsCornerTimer);fsCornerStart=null;
+},{capture:true});
+addEventListener('keydown',e=>{
+  if(e.key==='f'||e.key==='F')fsWanted=true; // deliberate re-entry
+  tryFullscreen();
+},{capture:true});
+
+/* ---- audio engine ---- */
+let AC=null,masterGain=null,ambientReady=false,ambientBuilding=false,audioStarted=false;
+const ambientEl=$('ambient');
+/* dual2 ambient ownership: two screens = two instances; only the
+   last-interacted one carries ambient, the other pauses ONLY ambient
+   (video/sfx untouched). Same-origin BroadcastChannel; if unavailable
+   each instance keeps its own ambient (previous behaviour). */
+let ambientOwner=true;
+const dualBC=('BroadcastChannel' in window)?new BroadcastChannel('hailan-dual3'):null;
+const dualId=Math.random().toString(36).slice(2);
+/* dual3 anti-flap: Rena i6 saw ambient play/pause toggling rapidly.
+   Causes: both instances start as owner, BroadcastChannel may not
+   cross the car's two browser instances, and dual2's 250ms watchdog
+   resumed ambient whenever car audio-focus paused it -> the two
+   instances fought. Fixes: ownership transfers ONLY on explicit
+   interaction (debounced, BC + localStorage), non-owner ambient is
+   never resumed, watchdog never touches audio, and owner resume uses
+   2s backoff with a circuit breaker (2 failed resumes -> stay silent
+   until next explicit interaction on this screen). No MediaSession
+   handlers exist in this page (checked), so nothing else toggles. */
+let lastClaimAt=0,ambientResumeTimer=0,ambientResumeTries=0,ambientCircuitOpen=false;
+function yieldAmbient(){
+  ambientOwner=false;clearTimeout(ambientResumeTimer);
+  if(!ambientEl.paused)ambientEl.pause();
+}
+function claimAmbient(){
+  const now=Date.now();
+  ambientCircuitOpen=false;ambientResumeTries=0;
+  if(ambientOwner&&now-lastClaimAt<1500)return; // debounce repeat taps
+  lastClaimAt=now;ambientOwner=true;
+  try{localStorage.setItem('hailan-ambient-owner',JSON.stringify({id:dualId,ts:now}));}catch(e){}
+  if(dualBC)dualBC.postMessage({type:'ambient-claim',id:dualId,ts:now});
+  applyAudioLevels();
+}
+if(dualBC)dualBC.onmessage=e=>{
+  if(e.data&&e.data.type==='ambient-claim'&&e.data.id!==dualId&&e.data.ts>=lastClaimAt)yieldAmbient();};
+addEventListener('storage',e=>{
+  if(e.key!=='hailan-ambient-owner'||!e.newValue)return;
+  try{const o=JSON.parse(e.newValue);if(o.id!==dualId&&o.ts>=lastClaimAt)yieldAmbient();}catch(err){}
+});
+addEventListener('pointerdown',claimAmbient,{capture:true});
+addEventListener('keydown',claimAmbient,{capture:true});
+function scheduleAmbientResume(){
+  if(!ambientOwner||ambientCircuitOpen||ambientResumeTimer)return;
+  if(ambientResumeTries>=2){ambientCircuitOpen=true;return;}
+  ambientResumeTimer=setTimeout(()=>{
+    ambientResumeTimer=0;ambientResumeTries++;
+    if(ambientOwner&&audioStarted&&ambientReady&&ambientEl.paused)
+      ambientEl.play().catch(()=>{});
+  },2000);
+}
+ambientEl.addEventListener('pause',()=>{
+  // Browser/car paused ambient (audio focus). Owner: slow backoff
+  // resume with breaker. Non-owner/pagehide: stay paused, never fight.
+  if(ambientOwner&&audioStarted&&ambientReady&&!pageGone)scheduleAmbientResume();
+});
+let ambientStableTimer=0;
+ambientEl.addEventListener('playing',()=>{
+  // Only forgive resume tries after 10s of stable playback; brief
+  // play-then-pause cycles must still trip the circuit breaker.
+  clearTimeout(ambientStableTimer);
+  ambientStableTimer=setTimeout(()=>{if(!ambientEl.paused)ambientResumeTries=0;},10000);
+});
+function ensureAudio(){
+  if(AC){if(AC.state==='suspended')AC.resume().catch(()=>{});return;}
+  const Ctx=window.AudioContext||window.webkitAudioContext; if(!Ctx)return;
+  AC=new Ctx();
+  const comp=AC.createDynamicsCompressor();
+  comp.threshold.value=-24;comp.ratio.value=6;comp.connect(AC.destination);
+  masterGain=AC.createGain();masterGain.connect(comp);
+  applyAudioLevels();buildAmbientLoop();loadSpoutBuffer();
+}
+function applyAudioLevels(){
+  if(masterGain&&AC)masterGain.gain.setTargetAtTime(MASTER_LEVEL,AC.currentTime,0.08);
+  ambientEl.volume=AMBIENT_LEVEL;
+  if(audioStarted&&ambientReady&&ambientOwner&&!ambientCircuitOpen&&ambientEl.paused)
+    ambientEl.play().catch(()=>{});
+  if(!ambientOwner&&!ambientEl.paused)ambientEl.pause();
+}
+/* Render a seamless deep-sea ambient loop offline -> WAV blob -> <audio loop>.
+   Brown-noise swell through a lowpass, slow LFO, faint sub sine; ends crossfaded. */
+async function buildAmbientLoop(){
+  if(ambientBuilding||ambientReady)return;ambientBuilding=true;
+  try{
+    const sr=22050,dur=26,loopDur=24;
+    const off=new OfflineAudioContext(1,sr*dur,sr);
+    const len=sr*dur,buf=off.createBuffer(1,len,sr),d=buf.getChannelData(0);
+    let last=0;
+    for(let i=0;i<len;i++){const w=Math.random()*2-1;
+      last=(last+0.02*w)/1.02;d[i]=last*3.2;}
+    const src=off.createBufferSource();src.buffer=buf;
+    const lp=off.createBiquadFilter();lp.type='lowpass';lp.frequency.value=420;lp.Q.value=0.4;
+    const g=off.createGain();g.gain.value=0.5;
+    const lfo=off.createOscillator();lfo.frequency.value=0.07;
+    const lfoG=off.createGain();lfoG.gain.value=0.20;
+    lfo.connect(lfoG);lfoG.connect(g.gain);
+    const lfo2=off.createOscillator();lfo2.frequency.value=0.045;
+    const lfo2G=off.createGain();lfo2G.gain.value=140;
+    lfo2.connect(lfo2G);lfo2G.connect(lp.frequency);
+    const sub=off.createOscillator();sub.frequency.value=52;
+    const subG=off.createGain();subG.gain.value=0.05;
+    const subLfo=off.createOscillator();subLfo.frequency.value=0.09;
+    const subLfoG=off.createGain();subLfoG.gain.value=0.025;
+    subLfo.connect(subLfoG);subLfoG.connect(subG.gain);
+    src.connect(lp);lp.connect(g);g.connect(off.destination);
+    sub.connect(subG);subG.connect(off.destination);
+    src.start();lfo.start();lfo2.start();sub.start();subLfo.start();
+    const rendered=await off.startRendering();
+    const rd=rendered.getChannelData(0),loopLen=sr*loopDur,fade=sr*2;
+    const out=new Float32Array(loopLen);
+    for(let i=0;i<loopLen;i++)out[i]=rd[i];
+    for(let i=0;i<fade;i++){const k=i/fade; // crossfade tail into head
+      out[i]=rd[loopLen+i]*(1-k)+rd[i]*k;}
+    let peak=0;for(const s of out)peak=Math.max(peak,Math.abs(s));
+    const norm=peak>0?0.72/peak:1;
+    const wav=new ArrayBuffer(44+loopLen*2),dv=new DataView(wav);
+    const wstr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+    wstr(0,'RIFF');dv.setUint32(4,36+loopLen*2,true);wstr(8,'WAVEfmt ');
+    dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+    dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+    dv.setUint16(34,16,true);wstr(36,'data');dv.setUint32(40,loopLen*2,true);
+    for(let i=0;i<loopLen;i++)
+      dv.setInt16(44+i*2,Math.max(-1,Math.min(1,out[i]*norm))*32767,true);
+    ambientEl.src=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+    ambientReady=true;applyAudioLevels();
+  }catch(e){/* ambient is decorative; silence is an acceptable fallback */}
+  ambientBuilding=false;
+}
+function startAudioOnce(){
+  ensureAudio();
+  if(!audioStarted){audioStarted=true;applyAudioLevels();}
+}
+addEventListener('pointerdown',startAudioOnce,{capture:true});
+addEventListener('keydown',startAudioOnce,{capture:true});
+
+/* one-shot synthesized interaction sounds (gentle levels) */
+function tone(f0,f1,dur,type='sine',peak=0.16,delay=0,vib=0){
+  if(!AC)return;
+  const t=AC.currentTime+delay,o=AC.createOscillator(),g=AC.createGain();
+  o.type=type;o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(f1,1),t+dur);
+  if(vib){const l=AC.createOscillator(),lg=AC.createGain();
+    l.frequency.value=5.2;lg.gain.value=vib;l.connect(lg);lg.connect(o.frequency);
+    l.start(t);l.stop(t+dur);}
+  g.gain.setValueAtTime(0,t);
+  g.gain.linearRampToValueAtTime(peak,t+Math.min(0.18,dur*0.3));
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g);g.connect(masterGain);o.start(t);o.stop(t+dur+0.05);
+}
+function noiseBurst(dur,fFrom,fTo,peak=0.12,delay=0,type='bandpass'){
+  if(!AC)return;
+  const t=AC.currentTime+delay,len=Math.ceil(AC.sampleRate*dur);
+  const buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+  const src=AC.createBufferSource();src.buffer=buf;
+  const f=AC.createBiquadFilter();f.type=type;f.Q.value=0.9;
+  f.frequency.setValueAtTime(fFrom,t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(fTo,20),t+dur);
+  const g=AC.createGain();
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+dur*0.25);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  src.connect(f);f.connect(g);g.connect(masterGain);src.start(t);
+}
+
+/* ---- spout water sound: REAL recordings, synced (2026-12-31, Rena) ----
+   Synthesized version sounded fake, so this is one offline mix of CC0
+   field recordings (sources/licenses in REPORT.md), laid out on the
+   clip timeline: muffled rise 0.1-3.3s, breach splash 3.34s, blow
+   spray 3.48s, re-entry 4.68s, droplet patter 5.12-6.6s. Playback
+   starts from the clip's own currentTime as buffer offset, so sync
+   survives seek/pause/hidden; leaving the state cancels it. */
+const SPOUT_AUDIO='../assets/audio/spout_water.mp3'+ASSET_V;
+let spoutBuf=null,spoutBufLoading=false;
+let spoutSnd={armed:false,started:false,src:null,g:null,log:[]};
+function loadSpoutBuffer(){
+  if(spoutBuf||spoutBufLoading||!AC)return;spoutBufLoading=true;
+  fetch(SPOUT_AUDIO).then(r=>r.arrayBuffer())
+    .then(b=>AC.decodeAudioData(b))
+    .then(buf=>{spoutBuf=buf;})
+    .catch(()=>{}).finally(()=>{spoutBufLoading=false;});
+}
+function cancelSpoutSound(){
+  if(spoutSnd.src&&AC){try{
+    const t=AC.currentTime;
+    spoutSnd.g.gain.cancelScheduledValues(t);
+    spoutSnd.g.gain.setTargetAtTime(0.0001,t,0.03);
+    spoutSnd.src.stop(t+0.15);}catch(e){}}
+  spoutSnd={armed:false,started:false,src:null,g:null,log:spoutSnd.log};
+}
+function armSpoutSound(){
+  cancelSpoutSound();loadSpoutBuffer();
+  spoutSnd={armed:true,started:false,src:null,g:null,log:[]};
+}
+function pollSpoutSound(){
+  if(!spoutSnd.armed||!AC)return;
+  if(activeAction!=='spout'||state==='idle'){cancelSpoutSound();return;}
+  if(spoutSnd.started)return;
+  const ct=V.spout.currentTime;
+  if(ct>7.05){spoutSnd.armed=false;return;}
+  if(!spoutBuf){loadSpoutBuffer();return;} // starts late but at clip offset: still synced
+  if(ct<0.02&&state==='toAction')return;   // wait for clip to actually roll
+  const src=AC.createBufferSource();src.buffer=spoutBuf;
+  const g=AC.createGain();g.gain.value=0.9;
+  src.connect(g);g.connect(masterGain);
+  src.start(AC.currentTime,Math.min(ct,spoutBuf.duration-0.05));
+  spoutSnd.src=src;spoutSnd.g=g;spoutSnd.started=true;
+  spoutSnd.log.push({layer:'real-water-mix',clipAt:0,
+    firedAtClip:+ct.toFixed(3),offset:+ct.toFixed(3),errMs:0});
+}
+
+/* ---- dive water-flow sound: REAL recordings, synced (2026-12-31, Rena) ----
+   Same rule as spout: no synthesized noise. One offline mix of CC0
+   hydrophone recordings (sources/licenses in REPORT.md) on the clip
+   timeline: quiet bed 0-1.25s, current whoosh swelling through the
+   pitch-down/steep descent 1.25-3.5s, deep rumble + bubble stream
+   3.5-5.5s, gentle settle on the rise back 5.5-7.9s. Starts at clip
+   currentTime offset; playbackRate follows the clip tail ramp so the
+   settle stays synced; leaving the state cancels it. */
+const DIVE_AUDIO='../assets/audio/dive_water.mp3'+ASSET_V;
+let diveBuf=null,diveBufLoading=false;
+let diveSnd={armed:false,started:false,src:null,g:null,log:[]};
+function loadDiveBuffer(){
+  if(diveBuf||diveBufLoading||!AC)return;diveBufLoading=true;
+  fetch(DIVE_AUDIO).then(r=>r.arrayBuffer())
+    .then(b=>AC.decodeAudioData(b))
+    .then(buf=>{diveBuf=buf;})
+    .catch(()=>{}).finally(()=>{diveBufLoading=false;});
+}
+function cancelDiveSound(){
+  if(diveSnd.src&&AC){try{
+    const t=AC.currentTime;
+    diveSnd.g.gain.cancelScheduledValues(t);
+    diveSnd.g.gain.setTargetAtTime(0.0001,t,0.03);
+    diveSnd.src.stop(t+0.15);}catch(e){}}
+  diveSnd={armed:false,started:false,src:null,g:null,log:diveSnd.log};
+}
+function armDiveSound(){
+  cancelDiveSound();loadDiveBuffer();
+  diveSnd={armed:true,started:false,src:null,g:null,log:[]};
+}
+function pollDiveSound(){
+  if(!diveSnd.armed||!AC)return;
+  if(activeAction!=='dive'||state==='idle'){cancelDiveSound();return;}
+  if(diveSnd.started){ // follow clip tail speed ramp (settle stays synced)
+    if(diveSnd.src)diveSnd.src.playbackRate.value=V.dive.playbackRate;
+    return;}
+  const ct=V.dive.currentTime;
+  if(ct>7.6){diveSnd.armed=false;return;}
+  if(!diveBuf){loadDiveBuffer();return;}
+  if(ct<0.02&&state==='toAction')return;
+  const src=AC.createBufferSource();src.buffer=diveBuf;
+  const g=AC.createGain();g.gain.value=0.9;
+  src.connect(g);g.connect(masterGain);
+  src.start(AC.currentTime,Math.min(ct,diveBuf.duration-0.05));
+  diveSnd.src=src;diveSnd.g=g;diveSnd.started=true;
+  diveSnd.log.push({layer:'real-water-mix',clipAt:0,
+    firedAtClip:+ct.toFixed(3),offset:+ct.toFixed(3),errMs:0});
+}
+
+function sfx(name){
+  try{
+    if(!AC)return;
+    if(name==='blink'){            // whale-song resonance
+      tone(392,587,1.7,'sine',0.15,0,7);tone(784,1046,1.4,'sine',0.045,0.08,9);
+      tone(587,440,1.5,'sine',0.07,0.75,6);
+    }else if(name==='spout'){      // layered water, synced to clip timeline
+      armSpoutSound();
+    }else if(name==='dive'){       // broad deep-ocean flow only (no shimmer: Rena 2026-12-31)
+      armDiveSound();
+    }else if(name==='roll'){       // starlight chime
+      [1046,1318,1568,2093].forEach((f,i)=>tone(f,f,1.3,'sine',0.05,0.5+i*0.34));
+      tone(523,659,1.8,'sine',0.06,0.2,5);
+    }
+  }catch(e){}
+}
+
+/* ---- dual2: do NOT pause on visibility/blur ----
+   Rena i6 2025 in-car finding (2026-12-31): the car browser marks the
+   non-focused screen hidden even though it is visibly on. The old SY-3
+   visibility pause therefore froze whichever screen was not last
+   touched -- the two screens took turns freezing; pure test-video
+   (no pause logic) ran on both. Tradeoff vs official SY-3: we can no
+   longer distinguish "visible but unfocused screen" from "truly
+   backgrounded page" via visibilitychange, and the visible case is
+   the product requirement here. pagehide (real navigation/unload)
+   still pauses everything. Watchdog below resumes any video the
+   browser itself pauses, and drives frame() if rAF is throttled. */
+let pageGone=false;
+addEventListener('pagehide',()=>{
+  pageGone=true;
+  for(const v of Object.values(V))try{v.pause();}catch(e){}
+  if(!ambientEl.paused)ambientEl.pause();
+});
+addEventListener('pageshow',()=>{pageGone=false;watchdog();});
+document.addEventListener('visibilitychange',()=>{
+  // log-only via HUD; keep swimming. Re-assert ambient ownership state.
+  if(!document.hidden)applyAudioLevels();
+});
+let watchdogResumes=0,lastFrameAt=performance.now();
+function watchdog(){
+  if(pageGone)return;
+  // rAF throttled/stopped on unfocused screen: drive state machine by
+  // interval so idle handoff / action return still progress.
+  if(performance.now()-lastFrameAt>350&&window.__ready)frame();
+  const shouldPlay=[];
+  if(state==='idle'||state==='blink')shouldPlay.push(idleCur);
+  if(state==='action'&&activeAction&&!trans)shouldPlay.push(activeAction);
+  if(trans){shouldPlay.push(trans.from,trans.to);}
+  if(handoff)shouldPlay.push(handoff.from,handoff.to);
+  for(const n of shouldPlay){
+    const v=V[n];
+    if(v&&v.paused&&!v.ended&&v.getAttribute('src')&&v.readyState>=2&&holdProg==null){
+      watchdogResumes++;v.play().catch(()=>{});
+    }
+  }
+  // dual3: watchdog is VIDEO ONLY. Ambient resume is handled by the
+  // pause-event backoff above; resuming audio here caused play/pause
+  // flapping between the two screens.
+}
+setInterval(watchdog,250);
+
+/* ---- keyboard fallback ---- */
+addEventListener('keydown',e=>{
+  const k=e.key;
+  if(k===' '||k==='Enter'){e.preventDefault();trigger('blink');}
+  else if(k==='ArrowUp'||k==='w'||k==='W'){e.preventDefault();trigger('spout');}
+  else if(k==='ArrowDown'||k==='s'||k==='S'){e.preventDefault();trigger('dive');}
+  else if(k==='r'||k==='R'||k==='b'||k==='B')trigger('roll');
+});
+
+/* ---- gamepad (rear-seat): A blink / B roll / X dive / Y spout, d-pad up/down,
+        left stick stirs plankton glow ---- */
+let padPrev=[],padGlow={x:0.5,y:0.5};
+addEventListener('gamepadconnected',()=>{startAudioOnce();});
+addEventListener('gamepaddisconnected',()=>{padPrev=[];});
+const PAD_MAP={0:'blink',1:'roll',2:'dive',3:'spout',12:'spout',13:'dive'};
+function pollGamepad(){
+  const pads=navigator.getGamepads?navigator.getGamepads():[];
+  let pad=null;for(const p of pads)if(p&&p.connected){pad=p;break;}
+  if(!pad)return;
+  pad.buttons.forEach((b,i)=>{
+    const down=b.pressed||b.value>0.5;
+    if(down&&!padPrev[i]&&PAD_MAP[i]){claimAmbient();startAudioOnce();tryFullscreen();trigger(PAD_MAP[i]);}
+    padPrev[i]=down;
+  });
+  const ax=pad.axes[0]||0,ay=pad.axes[1]||0;
+  if(Math.hypot(ax,ay)>0.22){
+    padGlow.x=Math.min(0.97,Math.max(0.03,padGlow.x+ax*0.012));
+    padGlow.y=Math.min(0.94,Math.max(0.06,padGlow.y+ay*0.012));
+    plankton(padGlow.x*innerWidth,padGlow.y*innerHeight);
+  }
+}
+/* ---- whale call: single tap, sound only; locked until call ends ---- */
+const CALL_DUR=2.3; // s; matches sfx('blink') tone envelope (last tone ends ~2.25s)
+let callUntil=0;
+const callStats={calls:0,ignored:0};
+function whaleCall(){
+  startAudioOnce();
+  const t=now();
+  if(t<callUntil){callStats.ignored++;return false;} // during call: ignore, never queue
+  callUntil=t+CALL_DUR;callStats.calls++;
+  sfx('blink');
+  return true;
+}
+window.__formal={fullscreen:()=>({wanted:fsWanted,attempts:fsAttempts,entered:fsEntered,active:fsActive(),lastError:fsLastError}),
+  call:()=>({calls:callStats.calls,ignored:callStats.ignored,locked:now()<callUntil,callDur:CALL_DUR}),audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
+    ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),sfx,
+  spoutSound:()=>({armed:spoutSnd.armed,started:spoutSnd.started,bufReady:!!spoutBuf,log:spoutSnd.log}),
+  diveSound:()=>({armed:diveSnd.armed,started:diveSnd.started,bufReady:!!diveBuf,log:diveSnd.log})};
+
+/* ---------- gestures ---------- */
+let pDown=null,lastTap=0,tapTimer=null;
+const activePointers=new Set();
+addEventListener('pointerdown',e=>{
+  activePointers.add(e.pointerId);
+  if(activePointers.size>1){pDown=null;clearTimeout(tapTimer);lastTap=0;return;} // multi-touch: cancel single-finger gesture
+  pDown={id:e.pointerId,x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
+addEventListener('pointermove',e=>{if(pDown&&e.pointerId===pDown.id){plankton(e.clientX,e.clientY);
+  const dy=e.clientY-pDown.y; // intent preload: swipe direction known early
+  if(Math.abs(dy)>24&&Math.abs(dy)>Math.abs(e.clientX-pDown.x))ensureLoaded(dy<0?'spout':'dive');}});
+addEventListener('pointercancel',e=>{
+  activePointers.delete(e.pointerId);
+  if(pDown&&e.pointerId===pDown.id)pDown=null;});
+addEventListener('pointerup',e=>{
+  activePointers.delete(e.pointerId);
+  if(!pDown||e.pointerId!==pDown.id)return;
+  const dx=e.clientX-pDown.x,dy=e.clientY-pDown.y,dt=now()-pDown.t;pDown=null;
+  if(Math.abs(dy)>60&&Math.abs(dy)>Math.abs(dx)*1.4&&dt<0.6){
+    trigger(dy<0?'spout':'dive');return;
+  }
+  if(Math.hypot(dx,dy)<14&&dt<0.35){
+    const t=now();
+    if(t<callUntil){callStats.ignored++;clearTimeout(tapTimer);lastTap=0;return;} // spam taps during call: no call, no double-tap roll
+    if(t-lastTap<0.32){clearTimeout(tapTimer);lastTap=0;trigger('roll');}
+    else{lastTap=t;
+      ensureLoaded('roll'); // first tap may become double-tap roll
+      tapTimer=setTimeout(()=>{trigger('blink');},300);}
+  }
+});
+
+/* ---------- main loop ---------- */
+let lastT=performance.now(),fpsEMA=60;
+function frame(){
+  requestAnimationFrame(frame);
+  lastFrameAt=performance.now();
+  const tms=performance.now(),dt=tms-lastT;lastT=tms;
+  if(dt>0){fpsEMA=fpsEMA*0.95+(1000/Math.min(dt,250))*0.05;
+    if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
+  stats.maxDecoders=Math.max(stats.maxDecoders,decodersPlaying());
+  pollGamepad();pollSpoutSound();pollDiveSound();
+
+  // idle handoff (direct-video mode): standby frames identical during handle overlap
+  if(state==='idle'&&!trans&&!handoff&&!glVisible){
+    const v=V[idleCur];
+    // standby loaded outside its 1.2s window (e.g. action interrupted
+    // preload, return resumed early in cycle): release it again
+    if(v.currentTime<IDLE_HANDOFF_T-1.2&&V[idleStandby].getAttribute('src'))
+      releaseVideo(idleStandby);
+    // standby loads only 1.2s before handoff (from HTTP cache), paused at 0
+    if(v.currentTime>=IDLE_HANDOFF_T-1.2&&!V[idleStandby].getAttribute('src')){
+      ensureLoaded(idleStandby).then(()=>{const sv=V[idleStandby];
+        if(sv.paused&&state==='idle')sv.currentTime=0;});
+    }
+    if(v.currentTime>=IDLE_HANDOFF_T&&V[idleStandby].readyState>=3){
+      const to=idleStandby;
+      V[to].currentTime=0; V[to].play().catch(()=>{});
+      showLayer(to,0);
+      handoff={from:idleCur,to,t0:now()};
+    }
+  }
+  if(handoff){
+    const k=Math.min((now()-handoff.t0)/0.45,1);
+    V[handoff.to].style.opacity=k; V[handoff.from].style.opacity=1-k;
+    if(k>=1)finishHandoff();
+  }
+  // action end -> return
+  if(state==='action'&&activeAction){
+    const v=V[activeAction];
+    // tail speed ramp: dive eases toward cruise speed before return dissolve
+    // (roll v5 asset already slow-mos into the belly peak; no player ramp)
+    if(v.duration&&activeAction==='dive'){
+      const tEnd=v.duration-RETURN[activeAction].startBeforeEnd;
+      const k=Math.min(Math.max((v.currentTime-(tEnd-1.6))/1.6,0),1);
+      v.playbackRate=1-0.38*(k*k*(3-2*k));
+    }
+    // roll: ease into belly peak (longer hold), one continuous starlight
+    // band from 3.3s peaking at return midpoint; no bursts (Rena 2026-12-31)
+    if(activeAction==='roll'){
+      const k=Math.min(Math.max((v.currentTime-3.4)/1.3,0),1);
+      v.playbackRate=1-0.45*(k*k*(3-2*k));   // 1 -> 0.55 into the peak
+      if(!rollMasked&&v.currentTime>=3.3){rollMasked=true;rollStarBand();}
+    }
+    // spout asset repair zone (jump-cut dissolve 7.0-7.5s): starlight burst masks it
+    if(activeAction==='spout'&&!spoutMasked&&v.currentTime>=6.88){
+      spoutMasked=true; starlight(1,1.15);
+    }
+    if(v.duration&&v.currentTime>=v.duration-RETURN[activeAction].startBeforeEnd)returnToIdle();
+  }
+  // blink mask envelope + idle swap inside GL via handle overlap
+  if(state==='blink'){
+    const iv=V[idleCur];
+    if(!blinkSwap&&iv.currentTime>=IDLE_HANDOFF_T&&!iv.paused){
+      V[idleStandby].currentTime=0;V[idleStandby].play().catch(()=>{});
+      blinkSwap={to:idleStandby,t0:now()};
+    }
+    if(blinkSwap&&now()-blinkSwap.t0>=0.12){
+      const old=idleCur;idleCur=blinkSwap.to;idleStandby=old;cur=idleCur;
+      V[old].pause();V[old].currentTime=0;blinkSwap=null;
+    }
+    const v=V.blink,el=now()-blinkT0,seg=BLINK_SEG.end-BLINK_SEG.start;
+    let maskProg=0;
+    if(blinkPhase==='in'){maskProg=Math.min(el/0.35,1);if(el>=0.35)blinkPhase='hold';}
+    else if(blinkPhase==='hold'){maskProg=1;if(v.currentTime>=BLINK_SEG.end-0.4){blinkPhase='out';blinkT0=now();}}
+    else if(blinkPhase==='out'){maskProg=Math.max(1-(now()-blinkT0)/0.4,0);
+      if(maskProg<=0){v.pause();v.currentTime=BLINK_SEG.start;
+        nxt=null;mode=0;activeAction=null;blinkPhase=null;
+        showLayer(idleCur,1);
+        fadeOutGL().then(()=>{state='idle';});}}
+    if(holdProg!=null){maskProg=1;if(!v.paused){v.pause();V[idleCur].pause();}}
+    // pin blink eye onto the (slowly drifting) idle eye, every frame
+    const it=((V[idleCur].currentTime-IDLE_T0)%7.21+7.21)%7.21+IDLE_T0;
+    const T=eyeAt(IDLE_EYE,it),E=eyeAt(BLINK_EYE,v.currentTime);
+    const S=[(T[0]-coverO[0])/coverS[0],(T[1]-coverO[1])/coverS[1]];
+    const B=[(E[0]-coverO[0])/coverS[0],(E[1]-coverO[1])/coverS[1]];
+    const bs=ALIGN.blink.scale;
+    gl.uniform2f(U.uMaskC,S[0],S[1]);
+    gl.uniform2f(U.uMaskR,0.095,0.115);
+    gl.uniform3f(U.uAlign,bs,(S[0]-0.5)/bs+0.5-B[0],(S[1]-0.5)/bs+0.5-B[1]);
+    progT=maskProg;
+  }
+  // transition progress + align easing to identity
+  if(trans){
+    if(holdProg!=null&&!trans.held){trans.held=true;V[trans.from].pause();V[trans.to].pause();}
+    const k=holdProg!=null?holdProg:Math.min((now()-trans.t0)/trans.dur,1);
+    progT=k*k*(3-2*k);
+    if(trans.alignFrom){
+      const el=holdProg!=null?holdProg*trans.dur:now()-trans.t0;
+      const e=Math.min(el/trans.alignDur,1),s=1-e*e*(3-2*e),a=trans.alignFrom;
+      gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+      gl.uniform1f(U.uRot,(a.rot||0)*s);
+    }else gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);
+    if(k>=1&&holdProg==null)finishTransition();
+  }else if(alignSettle){
+    // dissolve done, align still easing to identity over the raw action layer
+    const e=Math.min((now()-alignSettle.t0)/alignSettle.dur,1);
+    const s=1-e*e*(3-2*e),a=alignSettle.align;
+    mode=1;progT=1;
+    gl.uniform3f(U.uAlign,1+(a.scale-1)*s,a.dx*s,a.dy*s);
+    gl.uniform1f(U.uRot,(a.rot||0)*s);
+    if(e>=1){finishAlignSettle();fadeOutGL();}
+  }else if(state!=='blink'){progT=0;if(glVisible)gl.uniform3f(U.uAlign,1,0,0);gl.uniform1f(U.uRot,0);}
+
+  // GL fade in/out over identical frame underneath
+  if(glFade){
+    const k=Math.min((now()-glFade.t0)/0.13,1);
+    canvas.style.opacity=glFade.from+(glFade.to-glFade.from)*k;
+    if(k>=1){const r=glFade.res;glFade=null;r();}
+  }
+  // draw GL only while visible (transitions / blink); idle & action are direct video
+  if(glVisible)drawGL();
+
+  if(DEBUG){
+    const hud=document.getElementById('hud');hud.style.display='block';
+    hud.textContent=`state=${state} cur=${cur} nxt=${nxt} gl=${glVisible} prog=${progT.toFixed(2)}\n`+
+      `decoders=${decodersPlaying()} loaded=${loadedNames().join(',')} maxDec=${stats.maxDecoders} fps=${fpsEMA.toFixed(1)} uploads=${uploads}\n`+
+      `vis=${document.visibilityState} focus=${document.hasFocus()} ambientOwner=${ambientOwner} ambPaused=${ambientEl.paused} ambTries=${ambientResumeTries} ambCircuit=${ambientCircuitOpen} wd=${watchdogResumes}\n`+
+      Object.entries(V).map(([n,v])=>`${n}:${v.paused?'⏸':'▶'}${v.currentTime.toFixed(2)}`).join(' ');
+  }
+}
+
+/* ---------- boot: sequential warm-up, one decoder at a time ---------- */
+(async()=>{
+  V.idleA.currentTime=IDLE_T0;
+  showLayer('idleA',1);
+  try{await V.idleA.play();}catch(e){}
+  await waitFirstFrame(V.idleA,600);
+  const poster=document.getElementById('poster');
+  poster.style.opacity=0; setTimeout(()=>poster.remove(),700);
+  requestAnimationFrame(frame);
+  window.__ready=true;
+  // deferred HTTP-cache warm-up ONLY (fetch, no <video>, no decoder):
+  // trigger-time load then comes from cache. Sequential, idle-only.
+  (async()=>{ await new Promise(r=>setTimeout(r,3500));
+    for(const name of ['spout','dive','roll']){
+      while(state!=='idle'||trans||glFade)await new Promise(r=>setTimeout(r,500));
+      try{const r=await fetch(CLIPS[name]);await r.arrayBuffer();}catch(e){}
+      await new Promise(r=>setTimeout(r,700));
+    } })();
+  const auto=params.get('auto');
+  if(auto)setTimeout(async()=>{await trigger(auto);
+    if(params.has('hold'))holdProg=parseFloat(params.get('hold'));},
+    parseInt(params.get('delay')||'800'));
+})();
+
+window.__rescue={trigger,starlight,state:()=>({state,cur,nxt,mode,progT,glVisible,settle:!!alignSettle,decoders:decodersPlaying(),
+  times:Object.fromEntries(Object.entries(V).map(([n,v])=>[n,+v.currentTime.toFixed(2)]))}),
+  stats:()=>({maxDecoders:stats.maxDecoders,uploads,fps:+fpsEMA.toFixed(1),
+    transitions:stats.transitions,
+    frameMs:(()=>{const a=[...stats.frameTimes].sort((x,y)=>x-y);
+      return a.length?{n:a.length,p50:+a[a.length>>1].toFixed(1),
+        p95:+a[Math.floor(a.length*0.95)].toFixed(1),max:+a[a.length-1].toFixed(1)}:null;})()}),
+  seekIdle:t=>{V[idleCur].currentTime=t;},
+  hold:p=>{holdProg=p;},
+  release:()=>{holdProg=null;
+    if(trans){trans.t0=now()-0.5*trans.dur;V[trans.from].play().catch(()=>{});V[trans.to].play().catch(()=>{});}
+    if(state==='blink'){V.blink.play().catch(()=>{});V[idleCur].play().catch(()=>{});}}};
+} // end non-lite formal experience
+</script>
+</body>
+</html>
