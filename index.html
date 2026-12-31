@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#03263f">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2242%22 fill=%22%230a4a73%22/></svg>">
-<link rel="preload" as="image" href="assets/poster.jpg?v=13">
+<link rel="preload" as="image" href="assets/poster.jpg?v=14">
 <style>
   html,body{margin:0;padding:0;height:100%;height:100dvh;background:#03263f;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
   video.stage{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;visibility:hidden}
@@ -19,7 +19,7 @@
 </style>
 </head>
 <body>
-<img id="poster" src="assets/poster.jpg?v=13" alt="">
+<img id="poster" src="assets/poster.jpg?v=14" alt="">
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
@@ -34,7 +34,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=13'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=14'; // formal contest build (v7 core, verified by Rena; no on-screen UI) // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -579,16 +579,130 @@ function noiseBurst(dur,fFrom,fTo,peak=0.12,delay=0,type='bandpass'){
   g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
   src.connect(f);f.connect(g);g.connect(masterGain);src.start(t);
 }
+
+/* ---- spout water sound, synced to the clip timeline (2026-12-31, Rena) ----
+   Clip events measured frame-by-frame (7.5s asset): whale angles up
+   0.3-2.5s, nose at surface ~3.1s, breach + first spray ~3.38s, blow
+   spray peak 3.75-4.25s fading by 4.63s, body re-enters with foam
+   cascade 4.68-5.13s, droplet/bubble fall 5.13-6.6s, return dissolve
+   starts 7.21s. Layers fire from the frame loop when the clip's own
+   currentTime crosses each event, so sync survives seek/pause/hidden. */
+const SPOUT_LAYERS=[
+ {name:'rise',   at:0.10,parts:[{dur:2.75,type:'lowpass', f0:160, f1:620, q:0.6,peak:0.070,attack:1.25}]},
+ {name:'surface',at:2.45,parts:[{dur:1.00,type:'bandpass',f0:420, f1:1500,q:0.8,peak:0.090,attack:0.55}]},
+ {name:'breach', at:3.34,parts:[{dur:0.80,type:'lowpass', f0:950, f1:320, q:0.7,peak:0.240,attack:0.035},
+                                {dur:0.65,type:'bandpass',f0:2100,f1:750, q:0.8,peak:0.160,attack:0.020}]},
+ {name:'blow',   at:3.48,parts:[{dur:1.30,type:'bandpass',f0:3400,f1:1700,q:0.7,peak:0.110,attack:0.22},
+                                {dur:1.05,type:'highpass',f0:5200,f1:3600,q:0.7,peak:0.042,attack:0.15}]},
+ {name:'reentry',at:4.68,parts:[{dur:1.15,type:'lowpass', f0:820, f1:260, q:0.7,peak:0.200,attack:0.06},
+                                {dur:0.95,type:'bandpass',f0:1600,f1:600, q:0.8,peak:0.120,attack:0.04}]},
+ {name:'patter', at:5.12,parts:[{dur:1.65,type:'highpass',f0:2600,f1:3400,q:0.7,peak:0.045,attack:0.12}],drops:14},
+];
+let spoutSnd={armed:false,fired:{},nodes:[],log:[]};
+function seededNoise(ctx,dur,seed){
+  const len=Math.ceil(ctx.sampleRate*dur),buf=ctx.createBuffer(1,len,ctx.sampleRate),
+        d=buf.getChannelData(0);let x=seed>>>0||1,last=0;
+  for(let i=0;i<len;i++){x=(x*1664525+1013904223)>>>0;const w=x/2147483648-1;
+    last=last*0.35+w*0.65;d[i]=last*1.4;} // slightly browned: water, not static
+  return buf;
+}
+function playSpoutLayer(ctx,dest,t0,layer,track){
+  layer.parts.forEach((pt,i)=>{
+    const src=ctx.createBufferSource();
+    src.buffer=seededNoise(ctx,pt.dur,1234567+layer.at*1000+i*7919);
+    const f=ctx.createBiquadFilter();f.type=pt.type;f.Q.value=pt.q;
+    f.frequency.setValueAtTime(pt.f0,t0);
+    f.frequency.exponentialRampToValueAtTime(Math.max(pt.f1,20),t0+pt.dur);
+    const g=ctx.createGain();
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.exponentialRampToValueAtTime(pt.peak,t0+pt.attack);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+pt.dur);
+    src.connect(f);f.connect(g);g.connect(dest);
+    src.start(t0);src.stop(t0+pt.dur+0.05);
+    if(track)track.push({src,g});
+  });
+  if(layer.drops){ // droplet patter as foam/bubbles fall back
+    let x=987654321;
+    const rnd=()=>{x=(x*1664525+1013904223)>>>0;return x/4294967296;};
+    for(let i=0;i<layer.drops;i++){
+      const t=t0+0.05+rnd()*1.45,f0=1500+rnd()*1200;
+      const o=ctx.createOscillator(),g=ctx.createGain();
+      o.type='sine';o.frequency.setValueAtTime(f0,t);
+      o.frequency.exponentialRampToValueAtTime(f0*0.55,t+0.09);
+      g.gain.setValueAtTime(0.0001,t);
+      g.gain.exponentialRampToValueAtTime(0.016+rnd()*0.014,t+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001,t+0.11);
+      o.connect(g);g.connect(dest);o.start(t);o.stop(t+0.16);
+      if(track)track.push({src:o,g});
+    }
+  }
+}
+function cancelSpoutSound(){
+  if(!spoutSnd.armed&&!spoutSnd.nodes.length)return;
+  const t=AC?AC.currentTime:0;
+  for(const n of spoutSnd.nodes){try{
+    n.g.gain.cancelScheduledValues(t);
+    n.g.gain.setTargetAtTime(0.0001,t,0.03);
+    n.src.stop(t+0.15);}catch(e){}}
+  spoutSnd={armed:false,fired:{},nodes:[],log:spoutSnd.log};
+}
+function armSpoutSound(){
+  cancelSpoutSound();
+  spoutSnd={armed:true,fired:{},nodes:[],log:[]};
+  // rise whoosh starts with the gesture (clip seek/first-frame takes a beat;
+  // the swell attack is 1.25s, so this stays in sync with the visible rise)
+  if(AC){const layer=SPOUT_LAYERS[0];spoutSnd.fired[layer.name]=true;
+    playSpoutLayer(AC,masterGain,AC.currentTime,layer,spoutSnd.nodes);
+    spoutSnd.log.push({layer:layer.name,clipAt:layer.at,
+      firedAtClip:+V.spout.currentTime.toFixed(3),
+      errMs:Math.round((V.spout.currentTime-layer.at)*1000)});}
+}
+function pollSpoutSound(){
+  if(!spoutSnd.armed||!AC)return;
+  if(activeAction!=='spout'||state==='idle'){cancelSpoutSound();return;}
+  const v=V.spout,ct=v.currentTime;
+  for(const layer of SPOUT_LAYERS){
+    if(!spoutSnd.fired[layer.name]&&ct>=layer.at-0.015){
+      spoutSnd.fired[layer.name]=true;
+      playSpoutLayer(AC,masterGain,AC.currentTime,layer,spoutSnd.nodes);
+      spoutSnd.log.push({layer:layer.name,clipAt:layer.at,
+        firedAtClip:+ct.toFixed(3),errMs:Math.round((ct-layer.at)*1000)});
+    }
+  }
+  if(ct>7.05)spoutSnd.armed=false; // return dissolve at 7.21s; tail already decaying
+}
+/* Offline render of the exact same layers, for preview/evidence. */
+async function renderSpoutPreview(){
+  const sr=44100,dur=7.6,off=new OfflineAudioContext(1,sr*dur,sr);
+  const g=off.createGain();g.gain.value=0.9;
+  const comp=off.createDynamicsCompressor();
+  comp.threshold.value=-24;comp.ratio.value=6;
+  g.connect(comp);comp.connect(off.destination);
+  for(const layer of SPOUT_LAYERS)playSpoutLayer(off,g,layer.at+0.05,layer,null);
+  const buf=await off.startRendering(),d=buf.getChannelData(0);
+  const wav=new ArrayBuffer(44+d.length*2),dv=new DataView(wav);
+  const wstr=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+  wstr(0,'RIFF');dv.setUint32(4,36+d.length*2,true);wstr(8,'WAVEfmt ');
+  dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+  dv.setUint32(24,sr,true);dv.setUint32(28,sr*2,true);dv.setUint16(32,2,true);
+  dv.setUint16(34,16,true);wstr(36,'data');dv.setUint32(40,d.length*2,true);
+  let peak=0;for(const v of d)peak=Math.max(peak,Math.abs(v));
+  for(let i=0;i<d.length;i++)
+    dv.setInt16(44+i*2,Math.max(-1,Math.min(1,d[i]))*32767,true);
+  let bin='';const u8=new Uint8Array(wav);
+  for(let i=0;i<u8.length;i+=8192)bin+=String.fromCharCode(...u8.subarray(i,i+8192));
+  return {wavB64:btoa(bin),peak:+peak.toFixed(3),dur,
+          layers:SPOUT_LAYERS.map(l=>({name:l.name,at:l.at}))};
+}
+
 function sfx(name){
   try{
     if(!AC)return;
     if(name==='blink'){            // whale-song resonance
       tone(392,587,1.7,'sine',0.15,0,7);tone(784,1046,1.4,'sine',0.045,0.08,9);
       tone(587,440,1.5,'sine',0.07,0.75,6);
-    }else if(name==='spout'){      // surfacing splash + droplets
-      noiseBurst(0.9,500,2400,0.13,0.25);
-      for(let i=0;i<6;i++)tone(1400+Math.random()*900,900,0.16,'sine',0.022,0.7+Math.random()*0.7);
-      tone(330,494,1.1,'sine',0.05,0.3,5);
+    }else if(name==='spout'){      // layered water, synced to clip timeline
+      armSpoutSound();
     }else if(name==='dive'){       // descending shimmer
       noiseBurst(1.4,1600,300,0.07,0,'lowpass');
       [880,740,587,440].forEach((f,i)=>tone(f,f*0.94,0.9,'sine',0.05,i*0.22,4));
@@ -659,7 +773,8 @@ function whaleCall(){
   return true;
 }
 window.__formal={call:()=>({calls:callStats.calls,ignored:callStats.ignored,locked:now()<callUntil,callDur:CALL_DUR}),audio:()=>({started:audioStarted,ctx:AC?AC.state:'none',ambientReady,
-    ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),sfx};
+    ambientPaused:ambientEl.paused,ambientVol:+ambientEl.volume.toFixed(3)}),sfx,
+  spoutSound:()=>({armed:spoutSnd.armed,log:spoutSnd.log}),renderSpoutPreview};
 
 /* ---------- gestures ---------- */
 let pDown=null,lastTap=0,tapTimer=null;
@@ -696,7 +811,7 @@ function frame(){
   if(dt>0){fpsEMA=fpsEMA*0.95+(1000/Math.min(dt,250))*0.05;
     if(stats.frameTimes.length<7200)stats.frameTimes.push(dt);}
   stats.maxDecoders=Math.max(stats.maxDecoders,decodersPlaying());
-  pollGamepad();
+  pollGamepad();pollSpoutSound();
 
   // idle handoff (direct-video mode): standby frames identical during handle overlap
   if(state==='idle'&&!trans&&!handoff&&!glVisible){
