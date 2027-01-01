@@ -16,6 +16,18 @@
   #fx{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:4;pointer-events:none}
   #poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;transition:opacity .6s}
   #hud{position:absolute;left:10px;top:10px;color:#cfefff;font:12px/1.5 monospace;background:rgba(0,20,40,.55);padding:6px 10px;border-radius:8px;display:none;white-space:pre;z-index:5}
+  /* creator gear (2027-01-01, Rena): faint top-right, auto-dims;
+     panel is read-only creator info, no settings/volume/editing */
+  #creatorGear{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));z-index:6;width:44px;height:44px;padding:10px;margin:0;border:0;border-radius:50%;background:transparent;color:#dff4ff;opacity:.34;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;transition:opacity .8s ease,transform .5s ease}
+  #creatorGear.dim{opacity:.16}
+  #creatorGear:hover,#creatorGear:focus-visible,#creatorGear[aria-expanded="true"]{opacity:.85;outline:none}
+  #creatorGear svg{display:block;width:100%;height:100%;filter:drop-shadow(0 1px 5px rgba(0,20,40,.65))}
+  #creatorPanel{position:absolute;top:calc(max(14px,env(safe-area-inset-top)) + 52px);right:max(16px,env(safe-area-inset-right));z-index:6;min-width:230px;max-width:min(320px,calc(100vw - 32px));padding:18px 20px 16px;border-radius:18px;color:#eaf7ff;background:linear-gradient(155deg,rgba(10,58,92,.78),rgba(2,26,48,.82));border:1px solid rgba(168,224,255,.28);box-shadow:0 18px 48px rgba(0,8,20,.45),inset 0 1px 0 rgba(220,245,255,.18);backdrop-filter:blur(16px) saturate(1.25);-webkit-backdrop-filter:blur(16px) saturate(1.25);opacity:0;visibility:hidden;transform:translateY(-6px) scale(.985);transform-origin:top right;transition:opacity .35s ease,transform .35s ease,visibility .35s;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;pointer-events:none}
+  #creatorPanel.open{opacity:1;visibility:visible;transform:none;pointer-events:auto}
+  #creatorPanel h2{margin:0 0 12px;font-size:15px;font-weight:600;letter-spacing:.22em;color:#bfe9ff}
+  #creatorPanel dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:16px;line-height:1.45}
+  #creatorPanel dt{color:rgba(205,238,255,.68);white-space:nowrap}
+  #creatorPanel dd{margin:0;font-weight:600;color:#fff;word-break:break-all}
 </style>
 </head>
 <body>
@@ -23,7 +35,42 @@
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="hud"></div>
+<button id="creatorGear" type="button" aria-label="创作者信息" aria-expanded="false" aria-controls="creatorPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+<section id="creatorPanel" aria-label="创作者信息">
+  <h2>创作者信息</h2>
+  <dl>
+    <dt>创作者</dt><dd>Rena</dd>
+    <dt>理想社区昵称</dt><dd>乐琴书消</dd>
+  </dl>
+</section>
 <audio id="ambient" loop preload="none"></audio>
+<script>
+'use strict';
+/* Creator gear/panel: independent of the scene so it also works in
+   lite mode. Scene handlers guard on isCreatorUI() below, so tapping
+   the gear never fires the whale call, roll, fullscreen or audio. */
+const isCreatorUI=e=>!!(e&&e.target&&e.target.closest&&e.target.closest('#creatorGear,#creatorPanel'));
+(function(){
+  const gear=document.getElementById('creatorGear'),panel=document.getElementById('creatorPanel');
+  let dimTimer=0;
+  const armDim=()=>{clearTimeout(dimTimer);gear.classList.remove('dim');
+    dimTimer=setTimeout(()=>{if(!panel.classList.contains('open'))gear.classList.add('dim');},5000);};
+  const setOpen=open=>{panel.classList.toggle('open',open);
+    gear.setAttribute('aria-expanded',String(open));armDim();};
+  gear.addEventListener('click',e=>{e.stopPropagation();
+    setOpen(!panel.classList.contains('open'));});
+  gear.addEventListener('pointerdown',e=>e.stopPropagation());
+  panel.addEventListener('pointerdown',e=>e.stopPropagation());
+  addEventListener('pointerdown',e=>{
+    if(panel.classList.contains('open')&&!isCreatorUI(e))setOpen(false);
+    else if(!isCreatorUI(e))armDim();
+  },{capture:true});
+  addEventListener('keydown',e=>{if(e.key==='Escape')setOpen(false);});
+  window.__creator={open:()=>panel.classList.contains('open'),
+    toggle:()=>setOpen(!panel.classList.contains('open'))};
+  armDim();
+})();
+</script>
 <script>
 'use strict';
 /* 纯视频版 v3（2026-12-30：12s 长待机 + 返回衔接修复）：
@@ -34,7 +81,7 @@
    - 待机交接：备用路在把手区与当前路逐帧相同，opacity 交叉淡化无重影、无 seek。
    - 触发遮罩：星光（金/青）+ 少量质感气泡，沿鲸身分布，替代旧版一排廉价气泡幕。
    解码纪律：常态 1 路；交接/转场瞬间 2 路（≤0.6s）；眨眼蒙版 2.8s 双路（已知例外）。 */
-const ASSET_V='?v=25'; // formal: dual-screen fix promoted from preview-dual3 (car-validated i6 2025-12-31) // bump on every deploy: stale index/asset mix guard
+const ASSET_V='?v=26'; // formal: creator gear/panel (Rena 2027-01-01) on dual-screen fix // bump on every deploy: stale index/asset mix guard
 const CLIPS = {
   idleA:'assets/video/whale_idle_v5.mp4'+ASSET_V,
   idleB:'assets/video/whale_idle_v5.mp4'+ASSET_V,
@@ -654,6 +701,7 @@ document.addEventListener('webkitfullscreenerror',()=>{fsLastError='fullscreener
    gestures (e.g. three-finger swipe) never re-trigger fullscreen */
 let fsPointers=0,fsCornerTimer=null,fsCornerStart=null;
 addEventListener('pointerdown',e=>{
+  if(isCreatorUI(e))return; // gear tap: no fullscreen, no corner long-press
   fsPointers++;
   if(fsPointers===1&&e.clientX>innerWidth-120&&e.clientY<120){
     fsCornerStart={x:e.clientX,y:e.clientY};
@@ -665,6 +713,7 @@ addEventListener('pointermove',e=>{
     clearTimeout(fsCornerTimer);fsCornerStart=null;}
 },{capture:true});
 addEventListener('pointerup',e=>{
+  if(isCreatorUI(e))return;
   const single=fsPointers===1;
   fsPointers=Math.max(0,fsPointers-1);
   clearTimeout(fsCornerTimer);fsCornerStart=null;
@@ -704,7 +753,8 @@ function yieldAmbient(){
   ambientOwner=false;clearTimeout(ambientResumeTimer);
   if(!ambientEl.paused)ambientEl.pause();
 }
-function claimAmbient(){
+function claimAmbient(e){
+  if(isCreatorUI(e))return;
   const now=Date.now();
   ambientCircuitOpen=false;ambientResumeTries=0;
   if(ambientOwner&&now-lastClaimAt<1500)return; // debounce repeat taps
@@ -807,7 +857,8 @@ async function buildAmbientLoop(){
   }catch(e){/* ambient is decorative; silence is an acceptable fallback */}
   ambientBuilding=false;
 }
-function startAudioOnce(){
+function startAudioOnce(e){
+  if(isCreatorUI(e))return;
   ensureAudio();
   if(!audioStarted){audioStarted=true;applyAudioLevels();}
 }
@@ -1053,6 +1104,7 @@ window.__formal={fullscreen:()=>({wanted:fsWanted,attempts:fsAttempts,entered:fs
 let pDown=null,lastTap=0,tapTimer=null;
 const activePointers=new Set();
 addEventListener('pointerdown',e=>{
+  if(isCreatorUI(e))return; // gear/panel taps are not scene gestures
   activePointers.add(e.pointerId);
   if(activePointers.size>1){pDown=null;clearTimeout(tapTimer);lastTap=0;return;} // multi-touch: cancel single-finger gesture
   pDown={id:e.pointerId,x:e.clientX,y:e.clientY,t:now()};plankton(e.clientX,e.clientY);});
@@ -1063,6 +1115,7 @@ addEventListener('pointercancel',e=>{
   activePointers.delete(e.pointerId);
   if(pDown&&e.pointerId===pDown.id)pDown=null;});
 addEventListener('pointerup',e=>{
+  if(isCreatorUI(e))return;
   activePointers.delete(e.pointerId);
   if(!pDown||e.pointerId!==pDown.id)return;
   const dx=e.clientX-pDown.x,dy=e.clientY-pDown.y,dt=now()-pDown.t;pDown=null;
